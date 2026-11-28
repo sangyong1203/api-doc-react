@@ -138,6 +138,48 @@ try {
   await wait(`document.querySelector(${JSON.stringify(`${visible} .url-input`)})?.value==='/edited-during-save'`)
   assert.equal(await renderer.evaluate(`document.querySelector(${JSON.stringify(`${visible} .request-save`)})?.disabled`), true)
   assert.equal(await renderer.evaluate(`document.querySelector(${JSON.stringify(`${visible} input[aria-label="Query params 1행 값"]`)}).value`), '[7, 8]')
+  async function menu(name, action) {
+    await click(`${visible} button[aria-label="${name} 메뉴"]`)
+    const index = await renderer.evaluate(`Array.from(document.querySelectorAll('.collection-menu > *')).findIndex(item => item.textContent === ${JSON.stringify(action)})`)
+    assert.ok(index >= 0, action)
+    await click(`.collection-menu > .collection-menu-item:nth-child(${index + 1})`)
+  }
+  async function submitTree(name) {
+    await input('.entity-name-input', name)
+    await click('.collection-edit-form button[type="submit"]')
+    await wait("!document.querySelector('.collection-edit-dialog')")
+  }
+  const originalName = sample['workspace.json'].collections[0].name
+  await click(`${visible} .collection-add`)
+  await submitTree('화면 검증 컬렉션')
+  await menu('화면 검증 컬렉션', '위로 이동')
+  await wait(`document.querySelector('${visible} .collection-group')?.ariaLabel==='화면 검증 컬렉션'`)
+  await menu('화면 검증 컬렉션', '폴더 추가')
+  await submitTree('화면 검증 폴더')
+  await menu('화면 검증 폴더', '수정')
+  await click('.folder-collection-field button')
+  const destination = await renderer.evaluate(`(() => {
+    const option = Array.from(document.querySelectorAll('[role="option"]')).find(item => item.textContent.trim() === ${JSON.stringify(originalName)})
+    return option ? Array.from(option.parentElement.children).indexOf(option) + 1 : 0
+  })()`)
+  assert.ok(destination)
+  await click(`[role="listbox"] [role="option"]:nth-child(${destination})`)
+  await submitTree('이동한 폴더')
+  const moved = JSON.parse(await readFile(path.join(folder, 'workspace.json'), 'utf8'))
+  assert.equal(moved.collections[0].name, '화면 검증 컬렉션')
+  assert.ok(moved.collections.find(item => item.name === originalName).folders.some(item => item.name === '이동한 폴더'))
+  await input(`${visible} .url-input`, '/unsaved-before-tree-delete')
+  await menu(originalName, '삭제')
+  await wait("Boolean(document.querySelector('.delete-unsaved-warning'))")
+  await click('.collection-delete-dialog .collection-dialog-actions button:first-child')
+  assert.equal(await renderer.evaluate(`document.querySelector('${visible} .url-input').value`), '/unsaved-before-tree-delete')
+  assert.equal(await readFile(path.join(folder, 'workspace.json'), 'utf8').then(JSON.parse).then(value => value.collections.length), moved.collections.length)
+  await menu(originalName, '삭제')
+  await click('.collection-delete-dialog .collection-dialog-actions button:last-child')
+  await wait("!document.querySelector('.collection-delete-dialog')")
+  await assert.rejects(readFile(apiFile), { code: 'ENOENT' })
+  assert.equal(await renderer.evaluate(`Boolean(document.querySelector('${visible} .url-input'))`), false)
+  console.log('Collection tree UI passed: create, reorder, move, rename, delete warning, cancel, cascade.')
   console.log(JSON.stringify({ result: 'passed', fixture: root, checked: ['open', 'create', 'snapshot IPC', 'cancel/failure preservation', 'session draft preservation', 'save and reopen', 'edits during save preserved', 'external conflict preserves edit', 'other presets/files preserved', 'actual run disabled', 'reload invalidates handle'], screenshot: 'out/workspace-smoke.png' }))
 } finally {
   if (patched) { try { await main.evaluate(`process.mainModule.require('electron').dialog.showOpenDialog=workspaceSmoke.original;if(workspaceSmoke.rename){process.mainModule.require('node:fs/promises').rename=workspaceSmoke.rename;workspaceSmoke.resume?.()}true`) } catch { /* 앱이 종료된 경우 복원할 대상이 없습니다. */ } }
