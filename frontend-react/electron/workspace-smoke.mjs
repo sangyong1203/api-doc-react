@@ -237,6 +237,46 @@ try {
   await assert.rejects(readFile(apiFile), { code: 'ENOENT' })
   assert.equal(await renderer.evaluate(`Boolean(document.querySelector('${visible} .url-input'))`), false)
   console.log('Collection tree UI passed: create, reorder, move, rename, delete warning, cancel, cascade.')
+  const recoveryManifest = path.join(empty, 'workspace.json')
+  const recoveryBefore = await readFile(recoveryManifest, 'utf8')
+  for (const [index, response] of [0, 1].entries()) {
+    await main.evaluate(`workspaceSmoke.choices.push(${JSON.stringify(empty)});true`)
+    const recoveryOpen = await renderer.evaluate(`window.apidocDesktop.workspace.open({requestId:${JSON.stringify(randomUUID())},payload:{source:'dialog'}})`)
+    assert.equal(recoveryOpen.ok, true)
+    const { connection, snapshot } = recoveryOpen.data
+    const manifest = JSON.parse(snapshot.workspace.json)
+    manifest.collections.push({ id: randomUUID(), name: `복구 후보 ${index}`, apiIds: [], folders: [] })
+    const operationId = randomUUID()
+    const payload = { handle: connection.handle, operationId, expectedRevision: snapshot.revision,
+      changes: [{ action: 'put', kind: 'workspace', id: snapshot.workspace.id, expectedHash: snapshot.workspace.hash, json: JSON.stringify(manifest) }] }
+    const before = await readFile(recoveryManifest, 'utf8')
+    await main.evaluate(`(()=>{const fs=process.mainModule.require('node:fs/promises');workspaceSmoke.rename=fs.rename;fs.rename=async(from,to)=>{
+      if(to.endsWith(${JSON.stringify(`-${operationId}.json`)})&&JSON.parse(await fs.readFile(from,'utf8')).status==='committed'){throw Error('test terminal interruption')}
+      return workspaceSmoke.rename(from,to)};return true})()`)
+    const pendingResult = await renderer.evaluate(`window.apidocDesktop.workspace.commit({requestId:${JSON.stringify(randomUUID())},payload:${JSON.stringify(payload)}})`)
+    assert.equal(pendingResult.error?.code, 'WORKSPACE_RECOVERY_REQUIRED')
+    await main.evaluate("process.mainModule.require('node:fs/promises').rename=workspaceSmoke.rename;delete workspaceSmoke.rename;true")
+    await main.evaluate(`(()=>{const dialog=process.mainModule.require('electron').dialog;workspaceSmoke.messageBox=dialog.showMessageBox;workspaceSmoke.recoveryResponses=[2,${response}];
+      dialog.showMessageBox=async(window,options)=>{workspaceSmoke.recoveryOptions=options;return {response:workspaceSmoke.recoveryResponses.shift()}};return true})()`)
+    try {
+      const activeName = await renderer.evaluate(`document.querySelector('${visible} .workspace-selected-name').textContent`)
+      await openFolder(empty)
+      assert.equal(await renderer.evaluate(`document.querySelector('${visible} .workspace-selected-name').textContent`), activeName)
+      const options = await main.evaluate('workspaceSmoke.recoveryOptions')
+      assert.deepEqual(options.buttons, ['저장 완료', '저장 전으로 되돌리기', '취소'])
+      assert.equal(options.defaultId, 2)
+      assert.equal(options.cancelId, 2)
+      const status = await renderer.evaluate(`window.apidocDesktop.workspace.commitStatus({requestId:${JSON.stringify(randomUUID())},payload:${JSON.stringify({ handle: connection.handle, operationId })}})`)
+      assert.equal(status.data?.status, 'pending')
+      await openFolder(empty)
+      assert.equal(await renderer.evaluate(`document.querySelector('${visible} .workspace-selected-name').textContent`), '폴더 생성 테스트')
+      const recovered = await readFile(recoveryManifest, 'utf8')
+      if (response === 0) { assert.deepEqual(JSON.parse(recovered), manifest) }
+      else { assert.equal(recovered, before) }
+    } finally { await main.evaluate("process.mainModule.require('electron').dialog.showMessageBox=workspaceSmoke.messageBox;true") }
+  }
+  assert.ok(JSON.parse(await readFile(recoveryManifest, 'utf8')).collections.length > JSON.parse(recoveryBefore).collections.length)
+  console.log('Recovery UI passed with simulated native responses: cancel, complete, rollback.')
   console.log(JSON.stringify({ result: 'passed', fixture: root, checked: ['open', 'create', 'snapshot IPC', 'cancel/failure preservation', 'session draft preservation', 'save and reopen', 'edits during save preserved', 'external conflict preserves edit', 'other presets/files preserved', 'actual run disabled', 'reload invalidates handle'], screenshot: 'out/workspace-smoke.png' }))
 } finally {
   if (patched) { try { await main.evaluate(`process.mainModule.require('electron').dialog.showOpenDialog=workspaceSmoke.original;if(workspaceSmoke.rename){process.mainModule.require('node:fs/promises').rename=workspaceSmoke.rename;workspaceSmoke.resume?.()}true`) } catch { /* 앱이 종료된 경우 복원할 대상이 없습니다. */ } }

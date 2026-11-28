@@ -164,7 +164,12 @@ export class WorkspaceWriter {
         if (mode === 'rollback') { await this.restore(scope, record, 'FILE_WRITE_FAILED') }
         else { await this.apply(scope, record, mode); await this.finish(scope, record) }
         return operationStatus(await this.journal.read(scope, operationId))
-      } catch { throw new WorkspaceError('WORKSPACE_RECOVERY_REQUIRED') }
+      } catch (error) {
+        if (error instanceof WorkspaceError && ['FILE_CONFLICT', 'PATH_NOT_ALLOWED', 'DOCUMENT_INVALID'].includes(error.code)) {
+          throw new WorkspaceError('WORKSPACE_RECOVERY_REQUIRED', error.message)
+        }
+        throw new WorkspaceError('WORKSPACE_RECOVERY_REQUIRED')
+      }
     })
   }
   /** 각 파일이 원본/후보 중 하나이며 다른 파일과 목록이 기준과 일치하는지 검사합니다. */

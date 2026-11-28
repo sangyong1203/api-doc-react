@@ -15,13 +15,13 @@ const messages: Partial<Record<DesktopErrorCode, string>> = {
   PATH_NOT_ALLOWED: '작업 폴더 내부의 링크 또는 경로 변경으로 접근할 수 없습니다.', FILE_CONFLICT: '작업 폴더가 기준 내용과 다릅니다. 편집을 유지한 채 파일 상태를 확인해 주세요.',
   FILE_READ_FAILED: '작업 폴더를 읽을 수 없습니다. 권한과 파일 상태를 확인해 주세요.',
   FILE_WRITE_FAILED: '파일 쓰기를 완료하지 못했습니다. 자동 반복하지 말고 작업 상태를 확인해 주세요.',
-  WORKSPACE_RECOVERY_REQUIRED: '미완료 파일 작업을 확인해야 합니다. 새 저장 전에 복구 상태를 확인해 주세요.',
+  WORKSPACE_RECOVERY_REQUIRED: '미완료 파일 작업 또는 복구 기록을 확인할 수 없습니다. 파일과 복구 기록을 보존한 채 상태를 확인해 주세요.',
   OPERATION_ID_REUSED: '같은 저장 작업 ID에 다른 내용을 사용할 수 없습니다.',
   PAYLOAD_TOO_LARGE: '작업 공간의 파일 크기 또는 개수 한도를 초과했습니다.', BUSY: '폴더 선택을 진행 중입니다.',
   DATABASE_UNAVAILABLE: '개인 저장소를 사용할 수 없어 폴더를 연결하지 못했습니다.', INTERNAL_ERROR: '작업 폴더 처리를 완료하지 못했습니다.',
 }
 export class WorkspaceError extends Error {
-  constructor(public readonly code: DesktopErrorCode) { super(messages[code] ?? messages.INTERNAL_ERROR); this.name = 'WorkspaceError' }
+  constructor(public readonly code: DesktopErrorCode, message = messages[code] ?? messages.INTERNAL_ERROR) { super(message); this.name = 'WorkspaceError' }
 }
 
 function list(value: unknown): unknown[] { requireData(Array.isArray(value)); return value }

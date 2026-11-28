@@ -11,6 +11,7 @@ import { isHash } from './workspace-write-journal.cjs'
 import { stableJson } from './workspace-write-files.cjs'
 
 export type WorkspaceOwner = { windowId: number; frame: object }
+type RecoveryChoice = 'complete' | 'rollback' | 'cancel'
 type Connection = { owner: WorkspaceOwner; root: WorkspaceRoot; connection: WorkspaceConnection }
 type TreeNode = { id: string; apiIds: string[] }
 type CollectionTree = Array<TreeNode & { folders: TreeNode[] }>
@@ -40,7 +41,8 @@ export class WorkspaceService {
   private readonly selecting = new Set<number>()
   private readonly writes = new Set<Promise<unknown>>()
   private readonly results = new Map<string, CommittedWorkspace>()
-  constructor(private readonly database: PersonalDatabase, private readonly selectFolder: (owner: WorkspaceOwner) => Promise<string | null>, private readonly isCurrent: (owner: WorkspaceOwner) => boolean, private readonly writer?: WorkspaceWriter) {}
+  constructor(private readonly database: PersonalDatabase, private readonly selectFolder: (owner: WorkspaceOwner) => Promise<string | null>, private readonly isCurrent: (owner: WorkspaceOwner) => boolean,
+    private readonly writer?: WorkspaceWriter, private readonly chooseRecovery?: (owner: WorkspaceOwner, name: string) => Promise<RecoveryChoice>) {}
   releaseOwner(windowId: number): void {
     for (const [handle, item] of this.connections) { if (item.owner.windowId === windowId) { this.connections.delete(handle) } }
   }
@@ -51,11 +53,11 @@ export class WorkspaceService {
     if (!item || item.owner.windowId !== owner.windowId || item.owner.frame !== owner.frame) { throw new WorkspaceError('WORKSPACE_NOT_OPEN') }
     return item
   }
-  private async selected(owner: WorkspaceOwner): Promise<string | null> {
+  private async selectingFolder<T>(owner: WorkspaceOwner, action: () => Promise<T>): Promise<T> {
     this.assertOwner(owner)
     if (this.selecting.has(owner.windowId)) { throw new WorkspaceError('BUSY') }
     this.selecting.add(owner.windowId)
-    try { const result = await this.selectFolder(owner); this.assertOwner(owner); return result } finally { this.selecting.delete(owner.windowId) }
+    try { return await action() } finally { this.selecting.delete(owner.windowId) }
   }
   private async connect(owner: WorkspaceOwner, root: WorkspaceRoot, snapshot: Awaited<ReturnType<typeof readWorkspaceSnapshot>>, expectedWorkspaceId?: string): Promise<WorkspaceSelection> {
     this.assertOwner(owner)
@@ -68,26 +70,58 @@ export class WorkspaceService {
     if (!existing) { this.connections.set(connection.handle, { owner, root, connection }) }
     return { status: 'opened', connection: { ...connection, name: workspace.name }, snapshot }
   }
-  async open(owner: WorkspaceOwner, input: unknown): Promise<WorkspaceSelection> {
+  open(owner: WorkspaceOwner, input: unknown): Promise<WorkspaceSelection> {
+    return this.selectingFolder(owner, () => this.openSelected(owner, input))
+  }
+  private async openSelected(owner: WorkspaceOwner, input: unknown): Promise<WorkspaceSelection> {
     const data = object(input, ['source', 'localFolderId'], ['source'])
     let selected: string | null
     let expectedWorkspaceId: string | undefined
-    if (data.source === 'dialog') { object(data, ['source']); selected = await this.selected(owner) }
+    if (data.source === 'dialog') { object(data, ['source']); selected = await this.selectFolder(owner) }
     else {
       if (data.source !== 'recent') { throw new WorkspaceError('INVALID_REQUEST') }
       uuid(data.localFolderId); this.assertOwner(owner)
       const recent = await this.database.personal.workspacePath({ localFolderId: data.localFolderId })
       selected = recent.canonicalPath; expectedWorkspaceId = recent.workspaceId
     }
+    this.assertOwner(owner)
     if (selected === null) { return { status: 'cancelled' } }
     const root = await selectWorkspaceRoot(selected)
+    if (!await this.recoverBeforeOpen(owner, root, expectedWorkspaceId)) { return { status: 'cancelled' } }
     return this.connect(owner, root, await readWorkspaceSnapshot(root), expectedWorkspaceId)
   }
-  async create(owner: WorkspaceOwner, input: unknown): Promise<WorkspaceSelection> {
+  /** 공유 파일이 부분 변경된 상태에서도 개인 DB의 경로 연결로 저널을 찾습니다. */
+  private async recoverBeforeOpen(owner: WorkspaceOwner, root: WorkspaceRoot, expectedWorkspaceId?: string): Promise<boolean> {
+    if (!this.writer) { return true }
+    const known = await this.database.personal.workspaceByPath({ canonicalPath: root.canonicalPath })
+    if (!known) { return true }
+    if (expectedWorkspaceId && expectedWorkspaceId !== known.workspaceId) { throw new WorkspaceError('WORKSPACE_NOT_OPEN') }
+    const scope = { root, ...known }
+    const operations = await this.writer.pending(scope)
+    this.assertOwner(owner)
+    if (operations.length === 0) { return true }
+    if (operations.length !== 1 || !this.chooseRecovery) { throw new WorkspaceError('WORKSPACE_RECOVERY_REQUIRED') }
+    const choice = await this.chooseRecovery(owner, known.displayName)
+    this.assertOwner(owner)
+    if (choice === 'cancel') { return false }
+    const task = this.writer.recover(scope, operations[0], choice)
+    this.writes.add(task)
+    try {
+      const result = await task
+      if (result.status !== (choice === 'complete' ? 'committed' : 'failed')) { throw new WorkspaceError('WORKSPACE_RECOVERY_REQUIRED') }
+      this.assertOwner(owner)
+      return true
+    } finally { this.writes.delete(task) }
+  }
+  create(owner: WorkspaceOwner, input: unknown): Promise<WorkspaceSelection> {
+    return this.selectingFolder(owner, () => this.createSelected(owner, input))
+  }
+  private async createSelected(owner: WorkspaceOwner, input: unknown): Promise<WorkspaceSelection> {
     const data = object(input, ['name']); text(data.name)
     const name = data.name.trim()
     if (!name || name.length > 200) { throw new WorkspaceError('INVALID_REQUEST') }
-    const selected = await this.selected(owner)
+    const selected = await this.selectFolder(owner)
+    this.assertOwner(owner)
     if (selected === null) { return { status: 'cancelled' } }
     const root = await selectWorkspaceRoot(selected)
     this.assertOwner(owner)

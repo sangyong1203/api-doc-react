@@ -43,7 +43,11 @@
 - 현재: [파일 저장 설계](../storage-design.md#51-파일-저장-계층과-복구-기록)에 따른 Main 전용 저장 계층 구현. 전체 revision·대상 해시·최종 문서 검증, 폴더별 직렬화, 임시 파일 교체/배타적 생성/삭제, 작업 ID 중복 방지·상태 조회, 원본/후보 저널과 명시적 완료/원복 제공. 기존 API 한 개의 공통 명세·선택 세트를 기존 저장 버튼·IPC에 연결하고 성공 뒤 Main에서 개인 이력을 기록. 정상 종료는 파일 작업·이력 처리를 기다림. 추가 편집·오류·충돌은 기존 화면에 보존하며 결과 불명확 시 같은 버튼으로 상태만 조회.
 - 검증: [파일 저장·복구 테스트](../../frontend-react/electron/workspace-writer.test.mjs) 29건에서 실제 파일 저장·재열기·보상·중복/충돌 검사, 별도 프로세스 강제 종료 후 완료/원복 및 복구 중 재중단 확인. 권한·공간 부족·파일 점유는 모의 오류이며 Windows 실제 검증·하드웨어 전원 손실 검증은 포함하지 않음.
 - 검증: 기존 폴더·IPC·SQLite와 저장 연결 회귀 테스트 총 172건, 타입 검사·린트·빌드 통과. macOS 개발/로컬 ASAR 화면에서 기존 버튼의 파일 저장·재열기, 저장 중 추가 편집 보존, 외부 충돌 시 파일/입력 보존 확인. 네이티브 폴더 선택 응답만 임시 경로로 대체하며 별도 저장·복구 화면은 추가하지 않음.
-- 남은 작업: 미완료 저널의 재실행 시 선확인·처리 방식과 파일 CRUD 연결. 새 화면은 사용자와 상의 후 진행. 비밀 실제값 입력·새 참조 생성/주입은 04.04 후속. 세트/필드별 오류 안내 보완과 Windows 점유·junction·경합·설치본 검증.
+- 현재: 폴더 재열기 전에 미완료 저널을 탐지하고 네이티브 확인창에서 저장 완료·원복·취소를 선택. 복구 후 검증한 snapshot으로 폴더를 열며 취소 시 기존 세션을 보존.
+- 검증: 실제 저장 프로세스 강제 종료 후 불일치 상태에서 폴더 열기 서비스로 탐지·취소·완료·원복·외부 변경 보존을 검증. 확인창 응답은 테스트에서 대체함.
+- 검증: macOS 개발 Electron [화면 회귀 검사](../../frontend-react/electron/workspace-smoke.mjs)에서 완료 기록 쓰기 중단 후 폴더 재열기, 확인창 설정과 취소 시 기존 화면·저널 보존, 완료·원복 후 파일 및 폴더 열기를 확인. 네이티브 확인창 응답은 대체함.
+- 검증: macOS 개발 Electron의 네이티브 복구 확인창을 사용자가 직접 조작. 저장 완료 후 후보 컬렉션과 완료 저널, 되돌리기 후 빈 트리 파일과 원복 저널을 대조해 확인.
+- 남은 작업: 세트/필드별 오류 안내와 Windows 점유·junction·경합·설치본 검증. 비밀 실제값 입력·새 참조 생성/주입은 04.04 후속.
 
 ## 02.06 외부 파일 변경 감지
 
@@ -57,7 +61,7 @@
 - 검증: 2026-11-20 개발/Windows ASAR 앱에서 Electron 45.4.1·Node 24.22.3·SQLite 3.54.1 로드, 저장·조회·커밋·롤백·무결성·별도 앱 재실행 후 보존·읽기 전용 쓰기 거부 통과. 타입 검사·린트·빌드·패키징 통과. 명령은 [README](../../frontend-react/README.md#내장-sqlite-호환성-검증) 참조.
 - 검증: 2026-11-22 macOS arm64 개발 Electron에서도 같은 런타임 버전으로 `desktop:sqlite-test` 통과. 임시 프로필의 실제 Worker·SQLite에서 저장·조회·WAL·커밋·롤백·무결성·별도 앱 재실행 후 보존·읽기 전용 쓰기 거부 확인. 프로젝트 타입 검사 통과. macOS 패키징·설치본은 미검증.
 - 검증: [개인 DB 기반 테스트](../../frontend-react/electron/personal-database.test.mjs)·[개인 데이터 테스트](../../frontend-react/electron/personal-data.test.mjs)·[백업/복구 테스트](../../frontend-react/electron/personal-database-maintenance.test.mjs)·IPC 보안 테스트 통과. DTO/CAS·초안 128 MiB 경계·이력 중복/보관·백업 변조/공간 부족·순차 migration 롤백·복구 네 단계 및 COMMIT 전/후 강제 종료·원본 복귀 확인. 이력 512 MiB 정리는 메타데이터 계산 검사, Windows 파일 점유는 모의 오류 검사이며 migration 상위 버전은 테스트 fixture임. `frontend-react`에서 `npm run desktop:build` 후 `node --test electron/personal-database-maintenance.test.mjs electron/personal-data.test.mjs electron/personal-database.test.mjs electron/ipc-security.test.mjs`로 실행. macOS 실제 Main·Worker에서 저장/재열기·WAL 백업·원본 보존 복구·손상 DB 전용 Worker 복구 확인. 타입 검사·린트 통과. Mac ASAR에서는 폴더 정보 등록·조회와 정상 종료를 포함한 실제 Main·Worker 연결 확인. 현재 저장 서비스 전체의 Windows 실행·ASAR 검증은 남아 있음.
-- 남은 작업: 개인 데이터 IPC/UI·미완료 파일 복구 저널 연결, 현재 공유 snapshot의 API/세트 소유 관계·복구 후보 대조·실제 폴더 접근 격리·파일 저장/삭제 후 개인 데이터 처리·Windows 파일 점유/설치/업데이트 검증. 현재 저장은 일반 공유 입력과 원본 비밀 참조만 허용하며 실제 비밀값·선택 파일은 저장하지 않음. 새 비밀 참조 생성/실제값 관리와 자동 초안 저장은 후속.
+- 남은 작업: 개인 데이터 IPC/UI, 현재 공유 snapshot의 API/세트 소유 관계·복구 후보 대조·실제 폴더 접근 격리·파일 저장/삭제 후 개인 데이터 처리·Windows 파일 점유/설치/업데이트 검증. 현재 저장은 일반 공유 입력과 원본 비밀 참조만 허용하며 실제 비밀값·선택 파일은 저장하지 않음. 새 비밀 참조 생성/실제값 관리와 자동 초안 저장은 후속.
 
 ## 02.08 내부 처리 중단·데이터 버전 오류 처리
 

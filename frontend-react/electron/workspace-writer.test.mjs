@@ -11,6 +11,8 @@ import { once } from 'node:events'
 
 const require = createRequire(import.meta.url)
 const { WorkspaceWriter } = require('../dist-electron/electron/workspace-writer.cjs')
+const { WorkspaceService } = require('../dist-electron/electron/workspace-service.cjs')
+const { openPersonalDatabase } = require('../dist-electron/electron/personal-database.cjs')
 const { selectWorkspaceRoot, createWorkspaceFiles, readWorkspaceSnapshot } = require('../dist-electron/electron/workspace-files.cjs')
 const { contentHash, stableJson, serializeWorkspaceDocument } = require('../dist-electron/electron/workspace-write-files.cjs')
 const { WorkspaceWriteJournal, JOURNAL_LIMITS } = require('../dist-electron/electron/workspace-write-journal.cjs')
@@ -174,6 +176,51 @@ test('저널 기록 공간 부족은 공유 파일을 전혀 수정하지 않는
   assert.equal((await readWorkspaceSnapshot(f.scope.root)).revision, f.initial.revision)
   assert.equal((await f.writer.status(f.scope, f.request.operationId)).status, 'unknown')
 })
+
+for (const choice of ['complete', 'rollback', 'conflict']) {
+  test(`폴더 재열기에서 검증 불가한 부분 저장을 발견하고 취소 후 ${choice} 처리`, async t => {
+    const f = await fixture(t)
+    const dbOptions = { userData: f.userData, appVersion: '0.1.0' }
+    const originalDb = await openPersonalDatabase(dbOptions)
+    try {
+      const local = await originalDb.personal.rememberWorkspace({ canonicalPath: f.workspace, pathKey: f.workspace, workspaceId: f.scope.workspaceId, displayName: 'original' })
+      f.scope.localFolderId = local.localFolderId
+    } finally { await originalDb.close() }
+    const request = multi(f)
+    await crash(f, request, 'new-file')
+    await assert.rejects(readWorkspaceSnapshot(f.scope.root))
+    const database = await openPersonalDatabase(dbOptions)
+    t.after(() => database.close())
+    const writer = await WorkspaceWriter.open(f.userData)
+    let selected = 'cancel'
+    const owner = { windowId: 1, frame: {} }
+    const service = new WorkspaceService(database, async () => f.workspace, () => true, writer, async (_owner, name) => {
+      assert.equal(name, 'original')
+      await assert.rejects(service.open(owner, { source: 'dialog' }), expectCode('BUSY'))
+      return selected
+    })
+    assert.deepEqual(await service.open(owner, { source: 'dialog' }), { status: 'cancelled' })
+    assert.deepEqual(await writer.pending(f.scope), [request.operationId])
+    await assert.rejects(readWorkspaceSnapshot(f.scope.root))
+    selected = choice === 'conflict' ? 'complete' : choice
+    if (choice === 'conflict') {
+      const file = path.join(f.workspace, 'workspace.json')
+      const external = JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), name: 'external' })
+      await writeFile(file, external)
+      await assert.rejects(service.open(owner, { source: 'dialog' }), expectCode('WORKSPACE_RECOVERY_REQUIRED'))
+      assert.equal(await readFile(file, 'utf8'), external)
+      assert.deepEqual(await writer.pending(f.scope), [request.operationId])
+      return
+    }
+    const opened = await service.open(owner, { source: 'recent', localFolderId: f.scope.localFolderId })
+    assert.equal(opened.status, 'opened')
+    assert.equal(opened.snapshot.environments.length, choice === 'complete' ? 1 : 0)
+    assert.deepEqual(await writer.pending(f.scope), [])
+    if (choice === 'rollback') { assert.equal(opened.snapshot.revision, f.initial.revision) }
+    const reopened = await service.open(owner, { source: 'dialog' })
+    assert.equal(reopened.snapshot.revision, opened.snapshot.revision)
+  })
+}
 
 for (const point of ['prepared', 'new-file', 'manifest', 'before-terminal', 'terminal']) {
   test(`실제 프로세스 ${point} 직후 강제 종료: 재실행 후 상태 조회·완료 복구`, async t => {

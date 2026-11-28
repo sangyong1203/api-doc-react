@@ -60,6 +60,15 @@ export class PersonalDataStore {
           if (!row) { throw new PersonalDatabaseError('NOT_FOUND') }
           return { canonicalPath: String(row.canonical_path), workspaceId: String(row.workspace_id) }
         }
+        case 'workspaceByPath': {
+          const data = object(input, ['canonicalPath']); text(data.canonicalPath)
+          requireData(path.isAbsolute(data.canonicalPath))
+          const row = this.database.prepare(`SELECT f.local_folder_id, w.workspace_id, w.display_name FROM local_folders f
+            JOIN workspace_links w ON w.local_folder_id = f.local_folder_id
+            WHERE f.path_key = ? AND f.canonical_path = ? ORDER BY w.last_opened_at DESC, w.workspace_id DESC LIMIT 1`)
+            .get(data.canonicalPath, data.canonicalPath)
+          return row ? { localFolderId: String(row.local_folder_id), workspaceId: String(row.workspace_id), displayName: String(row.display_name) } : null
+        }
         case 'preferences': return this.preferences(input)
         case 'savePreferences': return this.savePreferences(input)
         case 'drafts': return this.drafts(input)

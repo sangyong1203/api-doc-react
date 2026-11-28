@@ -90,6 +90,7 @@ export function openPersonalDatabase(options: { userData: string; appVersion: st
         const personal: PersonalDataClient = {
           rememberWorkspace: input => request('rememberWorkspace', input),
           workspacePath: input => request('workspacePath', input),
+          workspaceByPath: input => request('workspaceByPath', input),
           preferences: input => request('preferences', input),
           savePreferences: input => request('savePreferences', input),
           drafts: input => request('drafts', input),

@@ -36,7 +36,23 @@ function getWorkspaceService(): Promise<WorkspaceService> {
       const result = await dialog.showOpenDialog(window, { title: '작업 폴더 선택', properties: ['openDirectory', 'createDirectory'] })
       return result.canceled ? null : result.filePaths[0] ?? null
     }, owner => !closeInProgress && Boolean(mainWindow && !mainWindow.isDestroyed()
-      && mainWindow.webContents.id === owner.windowId && mainWindow.webContents.mainFrame === owner.frame), writer))
+      && mainWindow.webContents.id === owner.windowId && mainWindow.webContents.mainFrame === owner.frame), writer, async (_owner, name) => {
+      const window = mainWindow
+      if (!window || window.isDestroyed()) { return 'cancel' }
+      const result = await dialog.showMessageBox(window, {
+        type: 'warning',
+        title: '미완료 저장 복구',
+        message: '이전에 끝나지 않은 파일 저장이 있습니다.',
+        detail: `${name}\n이전 저장을 마저 적용하거나 저장 전 파일 상태로 되돌릴 수 있습니다. 현재 파일이 저장 기록과 일치하는지 확인한 후 처리합니다.`,
+        buttons: ['저장 완료', '저장 전으로 되돌리기', '취소'],
+        defaultId: 2,
+        cancelId: 2,
+        noLink: true,
+      })
+      if (result.response === 0) { return 'complete' }
+      if (result.response === 1) { return 'rollback' }
+      return 'cancel'
+    }))
   }
   return workspaceService
 }
