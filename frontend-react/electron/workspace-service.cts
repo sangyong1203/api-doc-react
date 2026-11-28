@@ -10,6 +10,21 @@ import { isHash } from './workspace-write-journal.cjs'
 
 export type WorkspaceOwner = { windowId: number; frame: object }
 type Connection = { owner: WorkspaceOwner; root: WorkspaceRoot; connection: WorkspaceConnection }
+type TreeNode = { id: string; apiIds: string[] }
+type CollectionTree = Array<TreeNode & { folders: TreeNode[] }>
+
+function treeReferences(collections: CollectionTree) {
+  const parents = new Set<string>()
+  const apiParents = new Map<string, string>()
+  for (const collection of collections) {
+    for (const node of [collection, ...collection.folders]) {
+      const parent = `${node === collection ? 'collection' : 'folder'}:${node.id}`
+      parents.add(parent)
+      for (const id of node.apiIds) { apiParents.set(id, parent) }
+    }
+  }
+  return { parents, apiParents }
+}
 export type WorkspaceBridge = Pick<DesktopDataApi['workspace'], 'open' | 'create' | 'snapshot' | 'release' | 'commit' | 'commitStatus'>
 
 /** Main만 네이티브 선택 경로를 공급합니다. Renderer 요청에는 경로를 받지 않습니다. */
@@ -82,10 +97,61 @@ export class WorkspaceService {
   /** 종료 승인이 난 뒤 새 IPC를 막고, 파일 쓰기와 뒤따르는 개인 이력 처리가 끝날 때까지 기다립니다. */
   async drain(): Promise<void> { await Promise.allSettled([...this.writes]) }
   commit(owner: WorkspaceOwner, input: unknown): Promise<CommittedWorkspace> {
-    const task = this.saveApi(owner, input)
+    const task = this.save(owner, input)
     this.writes.add(task)
     void task.finally(() => this.writes.delete(task)).catch(() => {})
     return task
+  }
+  private async save(owner: WorkspaceOwner, input: unknown): Promise<CommittedWorkspace> {
+    const data = object(input, ['handle', 'operationId', 'expectedRevision', 'selectedPresetId', 'changes'], ['handle', 'operationId', 'expectedRevision', 'changes'])
+    if (data.selectedPresetId !== undefined) { return this.saveApi(owner, input) }
+    const item = this.connection(owner, data.handle)
+    uuid(data.operationId)
+    if (!this.writer || !isHash(data.expectedRevision) || !Array.isArray(data.changes)
+      || !data.changes.length || data.changes.length > 1000) { throw new WorkspaceError('INVALID_REQUEST') }
+    const manifest = object(data.changes[0], ['action', 'kind', 'id', 'expectedHash', 'json'])
+    if (manifest.action !== 'put' || manifest.kind !== 'workspace' || manifest.id !== item.connection.workspaceId
+      || !isHash(manifest.expectedHash)) { throw new WorkspaceError('INVALID_REQUEST') }
+    text(manifest.json)
+    if (Buffer.byteLength(manifest.json) > 8 * 1024 * 1024) { throw new WorkspaceError('PAYLOAD_TOO_LARGE') }
+    const changes: WorkspaceCommit['changes'] = [{ action: 'put', kind: 'workspace', id: item.connection.workspaceId, expectedHash: manifest.expectedHash, json: manifest.json }]
+    for (const raw of data.changes.slice(1)) {
+      const change = object(raw, ['action', 'kind', 'id', 'expectedHash'])
+      uuid(change.id)
+      if (change.action !== 'delete' || change.kind !== 'api' || !isHash(change.expectedHash)) { throw new WorkspaceError('INVALID_REQUEST') }
+      changes.push({ action: 'delete', kind: 'api', id: change.id, expectedHash: change.expectedHash })
+    }
+    const scope = { root: item.root, ...item.connection }
+    const request = { operationId: data.operationId, expectedRevision: data.expectedRevision, changes }
+    const prior = await this.writer.status(scope, data.operationId)
+    this.assertOwner(owner)
+    if (prior.status === 'committed') { return { ...await this.writer.commit(scope, request), history: 'not-required' } }
+    if (prior.status === 'pending') { throw new WorkspaceError('WORKSPACE_RECOVERY_REQUIRED') }
+    const snapshot = await readWorkspaceSnapshot(item.root)
+    this.assertOwner(owner)
+    if (snapshot.workspace.id !== scope.workspaceId || snapshot.revision !== data.expectedRevision) { throw new WorkspaceError('FILE_CONFLICT') }
+    const original = JSON.parse(snapshot.workspace.json)
+    let candidate: Record<string, unknown>
+    try {
+      candidate = object(JSON.parse(manifest.json), ['formatVersion', 'id', 'name', 'environmentIds', 'collections'])
+    } catch { throw new WorkspaceError('DOCUMENT_INVALID') }
+    if (candidate.name !== original.name || JSON.stringify(candidate.environmentIds) !== JSON.stringify(original.environmentIds)) {
+      throw new WorkspaceError('INVALID_REQUEST')
+    }
+    let next: ReturnType<typeof treeReferences>
+    try { next = treeReferences(candidate.collections as CollectionTree) }
+    catch { throw new WorkspaceError('DOCUMENT_INVALID') }
+    const previous = treeReferences(original.collections)
+    const removed = new Set(changes.slice(1).map(change => change.id))
+    for (const [id, parent] of previous.apiParents) {
+      // 폴더 이동은 허용하지만 API만 다른 부모로 옮기거나 개별 삭제하는 것은 제한합니다.
+      if (removed.has(id) ? next.parents.has(parent) : next.apiParents.get(id) !== parent) {
+        throw new WorkspaceError('INVALID_REQUEST')
+      }
+    }
+    // 파일 계층에서 변경 후 트리, API 참조 및 대상 파일 해시를 함께 검증합니다.
+    const result = await this.writer.commit(scope, request)
+    return { ...result, history: 'not-required' }
   }
   async commitStatus(owner: WorkspaceOwner, input: unknown): Promise<CommitStatus> {
     const data = object(input, ['handle', 'operationId']); uuid(data.operationId)
@@ -93,7 +159,9 @@ export class WorkspaceService {
     if (!this.writer) { throw new WorkspaceError('INTERNAL_ERROR') }
     const status = await this.writer.status({ root: item.root, ...item.connection }, data.operationId)
     if (status.status !== 'committed') { return status }
-    return { status: 'committed', result: this.results.get(`${item.connection.localFolderId}:${data.operationId}`) ?? { ...status.result, history: 'unknown' } }
+    return { status: 'committed', result: this.results.get(`${item.connection.localFolderId}:${data.operationId}`) ?? {
+      ...status.result, history: status.result.documents.some(document => document.kind === 'workspace') ? 'not-required' : 'unknown',
+    } }
   }
   private async saveApi(owner: WorkspaceOwner, input: unknown): Promise<CommittedWorkspace> {
     const data = object(input, ['handle', 'operationId', 'expectedRevision', 'selectedPresetId', 'changes'])

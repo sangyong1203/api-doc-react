@@ -89,7 +89,7 @@ export type WorkspaceCommit = {
   /** 응답 유실 후에도 유지하는 저장 작업 UUID. requestId와 별개입니다. */
   operationId: EntityId
   expectedRevision: ContentHash
-  /** 현재 노출된 저장은 기존 API 한 개이며 선택 세트를 필수로 전달합니다. */
+  /** 기존 API 저장에는 필수이며 컬렉션·폴더 트리 저장에서는 생략합니다. */
   selectedPresetId?: EntityId
   changes: Array<PutDocument | DeleteDocument>
 }

@@ -50,6 +50,18 @@ function copyActiveFields(fields: RequestField[]): Array<Pick<RequestField, 'nam
 const INITIAL_WORKSPACE: Workspace = { id: 'robot-workspace', name: 'Robot workspace' }
 
 type SessionWorkspace = Workspace & { loaded?: FolderWorkspace }
+type TreeFolder = { id: string; name: string; apiIds: string[] }
+type TreeCollection = TreeFolder & { folders: TreeFolder[] }
+
+function shiftTreeItem<T extends { id: string }>(items: T[], id: string, direction: -1 | 1) {
+  const index = items.findIndex(item => item.id === id)
+  const next = index + direction
+  if (index >= 0 && next >= 0 && next < items.length) {
+    const item = items[index]
+    items[index] = items[next]
+    items[next] = item
+  }
+}
 
 export function WorkspacePage() {
   useAppCloseLifecycle()
@@ -150,6 +162,9 @@ function WorkspaceSession({ workspace, workspaces, onSelect, onCreate, onOpen, n
   const snapshotRef = useRef(loaded?.snapshot)
   const folderSave = useRef<{ payload: WorkspaceCommit; request: SampleRequest; presetId: string } | null>(null)
   const saveBusy = useRef(false)
+  const treeSave = useRef<WorkspaceCommit | null>(null)
+  const [treePending, setTreePending] = useState(false)
+  const [treeError, setTreeError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [pendingSaveId, setPendingSaveId] = useState<string | null>(null)
   const [saveUnconfirmed, setSaveUnconfirmed] = useState(false)
@@ -209,7 +224,76 @@ function WorkspaceSession({ workspace, workspaces, onSelect, onCreate, onOpen, n
     }
   }
 
-  function submitEntity(values: CollectionFormValues): string | null {
+  async function persistTree(edit?: (items: TreeCollection[]) => void): Promise<string | null> {
+    const desktop = window.apidocDesktop?.workspace, snapshot = snapshotRef.current
+    if (!loaded || !desktop || !snapshot || saveBusy.current || folderSave.current) { return '먼저 진행 중인 저장 작업을 확인해 주세요.' }
+    if (edit && treeSave.current) { return '먼저 컬렉션 저장 결과를 확인해 주세요.' }
+    if (edit) {
+      const manifest = JSON.parse(snapshot.workspace.json) as { collections: TreeCollection[] }
+      edit(manifest.collections)
+      const apiIds = new Set(manifest.collections.flatMap(item => [...item.apiIds, ...item.folders.flatMap(folder => folder.apiIds)]))
+      treeSave.current = { handle: loaded.connection.handle, operationId: crypto.randomUUID(), expectedRevision: snapshot.revision,
+        changes: [{ action: 'put', kind: 'workspace', id: snapshot.workspace.id, expectedHash: snapshot.workspace.hash, json: JSON.stringify(manifest) },
+          ...snapshot.apis.filter(item => !apiIds.has(item.id)).map(item => ({ action: 'delete' as const, kind: 'api' as const, id: item.id, expectedHash: item.hash }))] }
+    }
+    const payload = treeSave.current
+    if (!payload) { return null }
+    saveBusy.current = true
+    setSaving(true)
+    function clearPending() {
+      treeSave.current = null
+      setTreePending(false)
+    }
+    try {
+      let result: CommittedWorkspace
+      if (edit) {
+        const response = await desktop.commit({ requestId: crypto.randomUUID(), payload })
+        if (!response.ok) {
+          if (['IPC_TIMEOUT', 'IPC_UNAVAILABLE', 'WORKSPACE_RECOVERY_REQUIRED'].includes(response.error.code)) { setTreePending(true) }
+          else { clearPending() }
+          return response.error.message
+        }
+        result = response.data
+      } else {
+        const response = await desktop.commitStatus({ requestId: crypto.randomUUID(), payload: { handle: payload.handle, operationId: payload.operationId } })
+        if (!response.ok) { return response.error.message }
+        if (response.data.status === 'failed') { clearPending(); return response.data.error.message }
+        if (response.data.status !== 'committed') { return '아직 저장 결과를 확인할 수 없습니다.' }
+        result = response.data.result
+      }
+      const response = await desktop.snapshot({ requestId: crypto.randomUUID(), payload: { handle: payload.handle } })
+      if (!response.ok || response.data.revision !== result.revision) {
+        setTreePending(true)
+        return '저장은 완료됐지만 화면에 적용할 파일 상태를 확인하지 못했습니다.'
+      }
+      const next = decodeFolderWorkspace(loaded.connection, response.data)
+      const locations = new Map(next.requests.map(request => [request.id, { collectionId: request.collectionId, folderId: request.folderId }]))
+      const remaining = tabs.find(tab => locations.has(tab.request.id))
+      snapshotRef.current = response.data
+      onSnapshot(response.data)
+      setCollections(next.collections)
+      setFolders(next.folders)
+      setRequests(next.requests)
+      setPresetsByApi(next.presetsByApi)
+      setDefaultPresets(next.defaultPresets)
+      setTabs(current => current.flatMap(tab => {
+        const location = locations.get(tab.request.id)
+        return location ? [{ ...tab, request: { ...tab.request, ...location }, saved: { ...tab.saved, ...location } }] : []
+      }))
+      setActiveId(current => current && !locations.has(current) ? remaining?.request.id ?? null : current)
+      clearPending()
+      setTreeError(null)
+      return null
+    } catch {
+      setTreePending(true)
+      return '저장 결과를 확인하지 못했습니다. 컬렉션 저장 상태를 확인해 주세요.'
+    } finally {
+      saveBusy.current = false
+      setSaving(false)
+    }
+  }
+
+  function submitEntity(values: CollectionFormValues): string | null | Promise<string | null> {
     if (!editTarget) { return '편집할 항목을 선택하세요.' }
     const { name, collectionId, folderId, method, url } = values
     if (editTarget.kind === 'collection') {
@@ -217,13 +301,36 @@ function WorkspaceSession({ workspace, workspaces, onSelect, onCreate, onOpen, n
       if (collections.some((item) => item.id !== id && item.name.toLowerCase() === name.toLowerCase())) {
         return '같은 이름의 컬렉션이 있습니다.'
       }
+      if (loaded) {
+        return persistTree(items => {
+          const item = items.find(entry => entry.id === id)
+          if (item) { item.name = name }
+          else { items.push({ id: crypto.randomUUID(), name, apiIds: [], folders: [] }) }
+        })
+      }
       setCollections((current) => id ? current.map((item) => item.id === id ? { ...item, name } : item) : [...current, { id: crypto.randomUUID(), name }])
     } else if (editTarget.kind === 'folder') {
       const id = editTarget.folder?.id
       if (folders.some((item) => item.id !== id && item.collectionId === collectionId && item.name.toLowerCase() === name.toLowerCase())) {
         return '이 컬렉션에 같은 이름의 폴더가 있습니다.'
       }
-      setFolders((current) => id ? current.map((item) => item.id === id ? { ...item, name } : item) : [...current, { id: crypto.randomUUID(), collectionId, name }])
+      if (loaded) {
+        return persistTree(items => {
+          const destination = items.find(item => item.id === collectionId)!
+          const origin = items.find(item => item.folders.some(folder => folder.id === id))
+          const existing = origin?.folders.find(folder => folder.id === id)
+          if (existing && origin === destination) { existing.name = name }
+          else {
+            if (origin) { origin.folders = origin.folders.filter(folder => folder.id !== id) }
+            destination.folders.push({ id: existing?.id ?? crypto.randomUUID(), name, apiIds: existing?.apiIds ?? [] })
+          }
+        })
+      }
+      setFolders((current) => id ? current.map((item) => item.id === id ? { ...item, name, collectionId } : item) : [...current, { id: crypto.randomUUID(), collectionId, name }])
+      if (id) {
+        setRequests(current => current.map(request => request.folderId === id ? { ...request, collectionId } : request))
+        setTabs(current => current.map(tab => tab.request.folderId === id ? { ...tab, request: { ...tab.request, collectionId }, saved: { ...tab.saved, collectionId } } : tab))
+      }
     } else {
       if (!collections.some((item) => item.id === collectionId)
         || (folderId !== null && !folders.some((item) => item.id === folderId && item.collectionId === collectionId))) {
@@ -249,8 +356,21 @@ function WorkspaceSession({ workspace, workspaces, onSelect, onCreate, onOpen, n
     return null
   }
 
-  function deleteEntity() {
+  async function deleteEntity() {
     if (!deleteTarget) { return }
+    if (loaded) {
+      const message = await persistTree(items => {
+        if (deleteTarget.kind === 'collection') {
+          const index = items.findIndex(item => item.id === deleteTarget.id)
+          if (index >= 0) { items.splice(index, 1) }
+        } else if (deleteTarget.kind === 'folder') {
+          for (const item of items) { item.folders = item.folders.filter(folder => folder.id !== deleteTarget.id) }
+        }
+      })
+      setTreeError(message)
+      if (!message) { setDeleteTarget(null) }
+      return
+    }
     // 포함 API의 실행을 먼저 해제하여 삭제 이후 결과가 다시 생성되지 않게 합니다.
     deleteRequestIds.forEach((id) => { clearTimeout(timers.current.get(id)); timers.current.delete(id) })
     setRequests((current) => current.filter((request) => !deleteRequestIds.has(request.id)))
@@ -401,7 +521,7 @@ function WorkspaceSession({ workspace, workspaces, onSelect, onCreate, onOpen, n
 
   async function saveFolderRequest() {
     const desktop = window.apidocDesktop?.workspace, snapshot = snapshotRef.current
-    if (!loaded || !activeTab || !desktop || !snapshot || saveBusy.current) { return }
+    if (!loaded || !activeTab || !desktop || !snapshot || saveBusy.current || treeSave.current) { return }
     const pending = folderSave.current
     if (!pending) {
       const presetId = activeTab.selectedPresetId
@@ -495,7 +615,18 @@ function WorkspaceSession({ workspace, workspaces, onSelect, onCreate, onOpen, n
       {folderError && <p className="workspace-folder-error px-4 py-2 text-sm text-error" role="alert">{folderError}</p>}
       {loaded && <p className="workspace-storage-notice px-4 py-2 text-xs text-muted-foreground" role="status">저장 버튼으로 현재 API의 명세와 선택한 입력 세트를 공유 파일에 저장합니다. 일반 입력에는 공유 가능한 값을 사용해 주세요. 비밀 실제값·선택 파일은 저장하지 않으며 실제 호출은 아직 지원하지 않습니다.{loaded.hasSecretRefs ? ' 비밀 참조는 미입력으로 표시하며 실제값을 복원하지 않았습니다.' : ''}</p>}
       <div className="workspace-body">
-        <CollectionSidebar readOnly={Boolean(loaded)} collections={collections} folders={folders} requests={requests} selectedId={activeId ?? undefined} onSelect={openRequest} onEdit={beginEdit} onDelete={setDeleteTarget} />
+        <CollectionSidebar readOnly={saving || treePending} apiReadOnly={Boolean(loaded)} collections={collections} folders={folders} requests={requests} selectedId={activeId ?? undefined} onSelect={openRequest} onEdit={beginEdit}
+          onDelete={(target) => { setTreeError(null); setDeleteTarget(target) }}
+          onReorder={loaded ? (kind, id, direction) => {
+            setTreeError(null)
+            void persistTree(items => {
+              if (kind === 'collection') { shiftTreeItem(items, id, direction) }
+              else {
+                const parent = items.find(item => item.folders.some(folder => folder.id === id))
+                if (parent) { shiftTreeItem(parent.folders, id, direction) }
+              }
+            }).then(setTreeError)
+          } : undefined} />
         <Separator orientation="vertical" className="workspace-sidebar-divider" />
         <Tabs className="workspace-main" value={activeId ?? ''} onValueChange={setActiveId}>
           <div className="workspace-tab-bar">
@@ -508,7 +639,7 @@ function WorkspaceSession({ workspace, workspaces, onSelect, onCreate, onOpen, n
                 fileWorkspace={Boolean(loaded)}
                 saving={saving}
                 savePending={saveUnconfirmed && pendingSaveId === activeTab.request.id}
-                saveBlocked={Boolean(pendingSaveId && pendingSaveId !== activeTab.request.id)}
+                saveBlocked={treePending || Boolean(pendingSaveId && pendingSaveId !== activeTab.request.id)}
                 request={activeTab.request}
                 collectionName={collections.find((item) => item.id === activeTab.request.collectionId)?.name ?? ''}
                 folderName={folders.find((item) => item.id === activeTab.request.folderId)?.name}
@@ -563,21 +694,26 @@ function WorkspaceSession({ workspace, workspaces, onSelect, onCreate, onOpen, n
         </AlertDialogContent>
       </AlertDialog>
       {editTarget && <CollectionEditDialog target={editTarget} collections={collections} folders={folders} onClose={() => setEditTarget(null)} onSubmit={submitEntity} />}
-      <Dialog open={Boolean(deleteTarget)} onOpenChange={(open) => { if (!open) { setDeleteTarget(null) } }}>
+      {(treeError || treePending) && <div className="collection-save-status fixed bottom-4 left-4 z-40 max-w-sm rounded-md border bg-popover p-3 text-sm shadow" role="status">
+        {treeError && <p>{treeError}</p>}
+        {treePending && <Button variant="outline" disabled={saving} onClick={() => { void persistTree().then(setTreeError) }}>컬렉션 저장 상태 확인</Button>}
+      </div>}
+      <Dialog open={Boolean(deleteTarget)} onOpenChange={(open) => { if (!open && !saving) { setDeleteTarget(null) } }}>
         <DialogContent className="collection-delete-dialog">
           <DialogTitle>{deleteTarget?.name} 삭제</DialogTitle>
           <DialogDescription>
-            {deleteTarget?.kind === 'api' ? '이 API를 삭제하시겠습니까?' : '이 항목과 포함된 폴더·API를 함께 삭제하시겠습니까?'} 현재 메모리의 변경은 되돌릴 수 없습니다.
+            {deleteTarget?.kind === 'api' ? '이 API를 삭제하시겠습니까?' : '이 항목과 포함된 폴더·API를 함께 삭제하시겠습니까?'} {loaded ? '삭제하면 작업 폴더에 바로 반영됩니다.' : '현재 메모리의 변경은 되돌릴 수 없습니다.'}
           </DialogDescription>
           <div className="delete-impact grid gap-2 text-sm">
             {deleteTarget?.kind === 'collection' && <p>포함된 폴더 {deleteFolderCount}개</p>}
             <p>삭제할 API {deleteRequests.length}개 · 닫힐 작업 탭 {affectedTabs.length}개</p>
             {dirtyDeleteCount > 0 && <p className="delete-unsaved-warning text-warning">미저장 작업 {dirtyDeleteCount}개의 변경 사항이 사라집니다.</p>}
             {runningDeleteCount > 0 && <p className="delete-running-warning text-warning">실행 중인 요청 {runningDeleteCount}개를 중단합니다.</p>}
+            {treeError && <p className="collection-delete-error text-error" role="alert">{treeError}</p>}
           </div>
           <div className="collection-dialog-actions flex justify-end gap-2">
-            <Button variant="outline" autoFocus onClick={() => setDeleteTarget(null)}>취소</Button>
-            <Button variant="destructive" onClick={deleteEntity}>삭제</Button>
+            <Button variant="outline" autoFocus disabled={saving} onClick={() => setDeleteTarget(null)}>취소</Button>
+            <Button variant="destructive" disabled={saving || treePending} onClick={() => { void deleteEntity() }}>삭제</Button>
           </div>
         </DialogContent>
       </Dialog>

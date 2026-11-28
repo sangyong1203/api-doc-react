@@ -184,6 +184,57 @@ async function saveFixture(t, historyFailure = false) {
   return { ...f, database, writer, owner, service, opened, api, payload }
 }
 
+test('컬렉션과 폴더의 추가·수정·순서·이동 및 하위 API 삭제가 재열기 후 유지된다', async t => {
+  const f = await saveFixture(t)
+  const handle = f.opened.connection.handle
+  const first = f.opened.snapshot
+  const targetId = randomUUID(), folderId = randomUUID()
+  async function commit(snapshot, edit, deletedIds = []) {
+    const manifest = JSON.parse(snapshot.workspace.json)
+    edit(manifest.collections)
+    const payload = { handle, operationId: randomUUID(), expectedRevision: snapshot.revision,
+      changes: [{ action: 'put', kind: 'workspace', id: snapshot.workspace.id, expectedHash: snapshot.workspace.hash, json: JSON.stringify(manifest) },
+        ...snapshot.apis.filter(api => deletedIds.includes(api.id)).map(api => ({ action: 'delete', kind: 'api', id: api.id, expectedHash: api.hash }))] }
+    const result = await f.service.commit(f.owner, payload)
+    assert.equal(result.history, 'not-required')
+    assert.deepEqual(await f.service.commit(f.owner, payload), result)
+    assert.deepEqual(await f.service.commitStatus(f.owner, { handle, operationId: payload.operationId }), { status: 'committed', result })
+    return (await f.service.open(f.owner, { source: 'dialog' })).snapshot
+  }
+  const added = await commit(first, items => {
+    items[0].folders.push({ id: folderId, name: '새 폴더', apiIds: [] })
+    items.unshift({ id: targetId, name: '새 컬렉션', apiIds: [], folders: [] })
+  })
+  const moved = await commit(added, items => {
+    const source = items[1]
+    const folder = source.folders.pop()
+    items[0].name = '변경된 컬렉션'
+    items[0].folders.push({ ...folder, name: '이동된 폴더' })
+    items.push(items.shift())
+  })
+  const tree = JSON.parse(moved.workspace.json).collections
+  assert.equal(tree.at(-1).id, targetId)
+  assert.equal(tree.at(-1).name, '변경된 컬렉션')
+  assert.deepEqual(tree.at(-1).folders, [{ id: folderId, name: '이동된 폴더', apiIds: [] }])
+  const source = tree[0]
+  const apiIds = [...source.apiIds, ...source.folders.flatMap(folder => folder.apiIds)]
+  assert.ok(apiIds.length > 0)
+  const api = moved.apis.find(item => item.id === apiIds[0])
+  const apiParent = [source, ...source.folders].find(item => item.apiIds.includes(api.id))
+  apiParent.apiIds = apiParent.apiIds.filter(id => id !== api.id)
+  await assert.rejects(f.service.commit(f.owner, {
+    handle, operationId: randomUUID(), expectedRevision: moved.revision,
+    changes: [
+      { action: 'put', kind: 'workspace', id: moved.workspace.id, expectedHash: moved.workspace.hash,
+        json: JSON.stringify({ ...JSON.parse(moved.workspace.json), collections: tree }) },
+      { action: 'delete', kind: 'api', id: api.id, expectedHash: api.hash },
+    ],
+  }), code('INVALID_REQUEST'))
+  const deleted = await commit(moved, items => { items.shift() }, apiIds)
+  assert.ok(deleted.apis.every(api => !apiIds.includes(api.id)))
+  assert.ok(JSON.parse(deleted.workspace.json).collections.every(item => item.id !== source.id))
+})
+
 test('Main 파일 저장·상태 조회·SQLite 이력·재열기에서 현재 API/선택 세트 문맥이 일치한다', async t => {
   const f = await saveFixture(t)
   f.payload.selectedPresetId = f.api.presets.find(preset => preset.id !== f.api.defaultPresetId).id

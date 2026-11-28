@@ -13,7 +13,7 @@ type CollectionEditDialogProps = {
   folders: WorkspaceFolder[]
   onClose: () => void
   // 중복 이름 등 저장할 수 없는 경우 사용자에게 표시할 오류 문구를 반환합니다.
-  onSubmit: (values: CollectionFormValues) => string | null
+  onSubmit: (values: CollectionFormValues) => string | null | Promise<string | null>
 }
 
 export function CollectionEditDialog({ target, collections, folders, onClose, onSubmit }: CollectionEditDialogProps) {
@@ -24,6 +24,7 @@ export function CollectionEditDialog({ target, collections, folders, onClose, on
   const [method, setMethod] = useState<HttpMethod>(target.kind === 'api' ? target.request?.method ?? 'GET' : 'GET')
   const [url, setUrl] = useState(target.kind === 'api' ? target.request?.url ?? '' : '')
   const [error, setError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
   const errorId = useId()
   const kindLabel = target.kind === 'collection' ? '컬렉션' : target.kind === 'folder' ? '폴더' : 'API'
   useAppCloseProtection(name !== (entity?.name ?? '')
@@ -31,14 +32,17 @@ export function CollectionEditDialog({ target, collections, folders, onClose, on
       || method !== (target.request?.method ?? 'GET') || url !== (target.request?.url ?? ''))))
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) { onClose() } }}>
+    <Dialog open onOpenChange={(open) => { if (!open && !submitting) { onClose() } }}>
       <DialogContent className="collection-edit-dialog" aria-describedby={undefined}>
         <DialogTitle>{kindLabel} {entity ? '수정' : '추가'}</DialogTitle>
-        <form className="collection-edit-form grid gap-4" onSubmit={(event) => {
+        <form className="collection-edit-form grid gap-4" onSubmit={async (event) => {
           event.preventDefault()
+          if (submitting) { return }
           if (!name.trim()) { setError('이름을 입력하세요.'); return }
           if (target.kind === 'api' && !url.trim()) { setError('요청 URL을 입력하세요.'); return }
-          const message = onSubmit({ name: name.trim(), collectionId, folderId, method, url: url.trim() })
+          setSubmitting(true)
+          const message = await onSubmit({ name: name.trim(), collectionId, folderId, method, url: url.trim() })
+          setSubmitting(false)
           setError(message)
           if (!message) { onClose() }
         }}>
@@ -46,6 +50,14 @@ export function CollectionEditDialog({ target, collections, folders, onClose, on
             이름
             <Input className="entity-name-input" autoFocus value={name} maxLength={100} aria-describedby={error ? errorId : undefined} onChange={(event) => { setName(event.target.value); setError(null) }} />
           </label>
+          {target.kind === 'folder' && entity && (
+            <label className="folder-collection-field grid gap-1.5 text-sm">컬렉션
+              <Select value={collectionId} onValueChange={setCollectionId} disabled={submitting}>
+                <SelectTrigger aria-label="폴더 컬렉션"><SelectValue /></SelectTrigger>
+                <SelectContent>{collections.map((collection) => <SelectItem key={collection.id} value={collection.id}>{collection.name}</SelectItem>)}</SelectContent>
+              </Select>
+            </label>
+          )}
           {target.kind === 'api' && (
             <>
               <div className="api-location-fields grid grid-cols-2 gap-3">
@@ -78,8 +90,8 @@ export function CollectionEditDialog({ target, collections, folders, onClose, on
           )}
           {error && <p className="collection-form-error text-sm text-error" role="alert" id={errorId}>{error}</p>}
           <div className="collection-dialog-actions flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={onClose}>취소</Button>
-            <Button type="submit">{entity ? '변경 적용' : '추가'}</Button>
+            <Button type="button" variant="outline" disabled={submitting} onClick={onClose}>취소</Button>
+            <Button type="submit" disabled={submitting}>{entity ? '변경 적용' : '추가'}</Button>
           </div>
         </form>
       </DialogContent>
