@@ -18,11 +18,12 @@ type CollectionEditDialogProps = {
 
 export function CollectionEditDialog({ target, collections, folders, onClose, onSubmit }: CollectionEditDialogProps) {
   const entity = target.kind === 'collection' ? target.collection : target.kind === 'folder' ? target.folder : target.request
-  const [name, setName] = useState(entity?.name ?? '')
+  const copySource = target.kind === 'api' ? target.copySource : undefined
+  const [name, setName] = useState(copySource ? '' : entity?.name ?? '')
   const [collectionId, setCollectionId] = useState(target.kind === 'collection' ? '' : target.collectionId)
   const [folderId, setFolderId] = useState<string | null>(target.kind === 'api' ? target.folderId : null)
-  const [method, setMethod] = useState<HttpMethod>(target.kind === 'api' ? target.request?.method ?? 'GET' : 'GET')
-  const [url, setUrl] = useState(target.kind === 'api' ? target.request?.url ?? '' : '')
+  const [method, setMethod] = useState<HttpMethod>(target.kind === 'api' ? (copySource ?? target.request)?.method ?? 'GET' : 'GET')
+  const [url, setUrl] = useState(target.kind === 'api' ? (copySource ?? target.request)?.url ?? '' : '')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const errorId = useId()
@@ -34,7 +35,7 @@ export function CollectionEditDialog({ target, collections, folders, onClose, on
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !submitting) { onClose() } }}>
       <DialogContent className="collection-edit-dialog" aria-describedby={undefined}>
-        <DialogTitle>{kindLabel} {entity ? '수정' : '추가'}</DialogTitle>
+        <DialogTitle>{kindLabel} {copySource ? '복제' : entity ? '수정' : '추가'}</DialogTitle>
         <form className="collection-edit-form grid gap-4" onSubmit={async (event) => {
           event.preventDefault()
           if (submitting) { return }
@@ -91,7 +92,7 @@ export function CollectionEditDialog({ target, collections, folders, onClose, on
           {error && <p className="collection-form-error text-sm text-error" role="alert" id={errorId}>{error}</p>}
           <div className="collection-dialog-actions flex justify-end gap-2">
             <Button type="button" variant="outline" disabled={submitting} onClick={onClose}>취소</Button>
-            <Button type="submit" disabled={submitting}>{entity ? '변경 적용' : '추가'}</Button>
+            <Button type="submit" disabled={submitting}>{copySource ? '복제' : entity ? '변경 적용' : '추가'}</Button>
           </div>
         </form>
       </DialogContent>

@@ -149,6 +149,23 @@ try {
     await click('.collection-edit-form button[type="submit"]')
     await wait("!document.querySelector('.collection-edit-dialog')")
   }
+  async function selectOption(trigger, label) {
+    await click(trigger)
+    await wait("Boolean(document.querySelector('[role=\"listbox\"] [role=\"option\"]'))")
+    const index = await renderer.evaluate(`(() => {
+      const option = Array.from(document.querySelectorAll('[role="option"]')).find(item => item.textContent.trim() === ${JSON.stringify(label)})
+      return option ? Array.from(option.parentElement.children).indexOf(option) + 1 : 0
+    })()`)
+    assert.ok(index, `${label}: ${await renderer.evaluate("Array.from(document.querySelectorAll('[role=option]')).map(item => item.textContent).join(', ')")}`)
+    // Radix Select의 키보드 선택은 메뉴 배치나 포인터 이동에 의존하지 않습니다.
+    for (const key of ['Home', ...Array(index - 1).fill('ArrowDown'), 'Enter']) {
+      const code = { Home: 36, ArrowDown: 40, Enter: 13 }[key]
+      await renderer.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, windowsVirtualKeyCode: code })
+      await renderer.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: code })
+      await delay(75)
+    }
+    await wait("!document.querySelector('[role=\"listbox\"]')")
+  }
   const originalName = sample['workspace.json'].collections[0].name
   await click(`${visible} .collection-add`)
   await submitTree('화면 검증 컬렉션')
@@ -157,17 +174,57 @@ try {
   await menu('화면 검증 컬렉션', '폴더 추가')
   await submitTree('화면 검증 폴더')
   await menu('화면 검증 폴더', '수정')
-  await click('.folder-collection-field button')
-  const destination = await renderer.evaluate(`(() => {
-    const option = Array.from(document.querySelectorAll('[role="option"]')).find(item => item.textContent.trim() === ${JSON.stringify(originalName)})
-    return option ? Array.from(option.parentElement.children).indexOf(option) + 1 : 0
-  })()`)
-  assert.ok(destination)
-  await click(`[role="listbox"] [role="option"]:nth-child(${destination})`)
+  await selectOption('.folder-collection-field button', originalName)
   await submitTree('이동한 폴더')
   const moved = JSON.parse(await readFile(path.join(folder, 'workspace.json'), 'utf8'))
   assert.equal(moved.collections[0].name, '화면 검증 컬렉션')
   assert.ok(moved.collections.find(item => item.name === originalName).folders.some(item => item.name === '이동한 폴더'))
+  const apiName = sample[`apis/${apiId}.json`].name
+  await menu('화면 검증 컬렉션', 'API 추가')
+  await input('.api-url-input', '/file-api-search')
+  await submitTree('새 파일 API')
+  const apiManifest = JSON.parse(await readFile(path.join(folder, 'workspace.json'), 'utf8'))
+  const newId = apiManifest.collections.find(item => item.name === '화면 검증 컬렉션').apiIds[0]
+  const newFile = path.join(folder, 'apis', `${newId}.json`)
+  assert.equal(JSON.parse(await readFile(newFile, 'utf8')).url, '/file-api-search')
+  await menu('새 파일 API', '수정')
+  await selectOption('.api-collection-field button', originalName)
+  await selectOption('.api-folder-field button', '이동한 폴더')
+  await submitTree('이름 바꾼 파일 API')
+  assert.equal(JSON.parse(await readFile(newFile, 'utf8')).name, '이름 바꾼 파일 API')
+  const movedApiTree = JSON.parse(await readFile(path.join(folder, 'workspace.json'), 'utf8')).collections
+  assert.deepEqual(movedApiTree.find(item => item.name === originalName).folders.find(item => item.name === '이동한 폴더').apiIds, [newId])
+  for (const query of ['이름 바꾼 파일 API', 'GET', '/file-api-search']) {
+    await input(`${visible} .collection-search`, query)
+    await wait(`Array.from(document.querySelectorAll('${visible} .collection-request-name')).some(item => item.textContent === '이름 바꾼 파일 API')`)
+  }
+  await input(`${visible} .collection-search`, 'no-matching-api')
+  await wait(`document.querySelectorAll('${visible} .collection-request').length === 0`)
+  await input(`${visible} .collection-search`, '')
+  await menu('이름 바꾼 파일 API', '삭제')
+  await click('.collection-delete-dialog .collection-dialog-actions button:last-child')
+  await wait("!document.querySelector('.collection-delete-dialog')")
+  await assert.rejects(readFile(newFile), { code: 'ENOENT' })
+  const sourceApi = JSON.parse(await readFile(apiFile, 'utf8'))
+  await menu(apiName, '복제')
+  await selectOption('.api-method-field button', 'POST')
+  await submitTree('복제한 파일 API')
+  const copiedTree = JSON.parse(await readFile(path.join(folder, 'workspace.json'), 'utf8')).collections
+  const copiedParent = copiedTree.flatMap(item => [item, ...item.folders]).find(item => item.apiIds.includes(apiId))
+  const copyId = copiedParent.apiIds.at(-1)
+  assert.notEqual(copyId, apiId)
+  const copy = JSON.parse(await readFile(path.join(folder, 'apis', `${copyId}.json`), 'utf8'))
+  assert.equal(copy.name, '복제한 파일 API')
+  assert.equal(copy.url, sourceApi.url)
+  assert.equal(copy.method, 'POST')
+  assert.notEqual(copy.method, sourceApi.method)
+  assert.deepEqual(copy.presets, sourceApi.presets)
+  assert.deepEqual(copy.documentation, sourceApi.documentation)
+  await main.evaluate(`workspaceSmoke.choices.push(${JSON.stringify(folder)});true`)
+  const apiReopened = await renderer.evaluate(`window.apidocDesktop.workspace.open({requestId:${JSON.stringify(randomUUID())},payload:{source:'dialog'}})`)
+  assert.equal(apiReopened.ok, true)
+  assert.deepEqual(JSON.parse(apiReopened.data.snapshot.apis.find(item => item.id === copyId).json), copy)
+  console.log('API management UI passed: create, update, move, search, duplicate, reopen, delete.')
   await input(`${visible} .url-input`, '/unsaved-before-tree-delete')
   await menu(originalName, '삭제')
   await wait("Boolean(document.querySelector('.delete-unsaved-warning'))")

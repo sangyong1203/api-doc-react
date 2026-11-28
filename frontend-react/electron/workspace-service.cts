@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { CommitStatus, CommittedWorkspace, DesktopDataApi, DesktopResult, WorkspaceCommit, WorkspaceConnection, WorkspaceSelection } from '../src/types/desktopData.js'
+import { managedApi } from '../src/types/desktopData.js'
 import type { PersonalDatabase } from './personal-database.cjs'
 import { object, text, uuid } from './personal-data-validation.cjs'
 import { createWorkspaceFiles, readWorkspaceSnapshot, selectWorkspaceRoot } from './workspace-files.cjs'
@@ -7,6 +8,7 @@ import type { WorkspaceRoot } from './workspace-files.cjs'
 import { validateApiEdit, WorkspaceError } from './workspace-format.cjs'
 import { WorkspaceWriter } from './workspace-writer.cjs'
 import { isHash } from './workspace-write-journal.cjs'
+import { stableJson } from './workspace-write-files.cjs'
 
 export type WorkspaceOwner = { windowId: number; frame: object }
 type Connection = { owner: WorkspaceOwner; root: WorkspaceRoot; connection: WorkspaceConnection }
@@ -24,6 +26,11 @@ function treeReferences(collections: CollectionTree) {
     }
   }
   return { parents, apiParents }
+}
+
+function withoutApi(collections: CollectionTree, apiId: string) {
+  return collections.map(collection => ({ ...collection, apiIds: collection.apiIds.filter(id => id !== apiId),
+    folders: collection.folders.map(folder => ({ ...folder, apiIds: folder.apiIds.filter(id => id !== apiId) })) }))
 }
 export type WorkspaceBridge = Pick<DesktopDataApi['workspace'], 'open' | 'create' | 'snapshot' | 'release' | 'commit' | 'commitStatus'>
 
@@ -103,7 +110,7 @@ export class WorkspaceService {
     return task
   }
   private async save(owner: WorkspaceOwner, input: unknown): Promise<CommittedWorkspace> {
-    const data = object(input, ['handle', 'operationId', 'expectedRevision', 'selectedPresetId', 'changes'], ['handle', 'operationId', 'expectedRevision', 'changes'])
+    const data = object(input, ['handle', 'operationId', 'expectedRevision', 'selectedPresetId', 'apiManagement', 'changes'], ['handle', 'operationId', 'expectedRevision', 'changes'])
     if (data.selectedPresetId !== undefined) { return this.saveApi(owner, input) }
     const item = this.connection(owner, data.handle)
     uuid(data.operationId)
@@ -115,7 +122,25 @@ export class WorkspaceService {
     text(manifest.json)
     if (Buffer.byteLength(manifest.json) > 8 * 1024 * 1024) { throw new WorkspaceError('PAYLOAD_TOO_LARGE') }
     const changes: WorkspaceCommit['changes'] = [{ action: 'put', kind: 'workspace', id: item.connection.workspaceId, expectedHash: manifest.expectedHash, json: manifest.json }]
+    const management = data.apiManagement === undefined ? null : object(data.apiManagement, ['apiId', 'sourceId'], ['apiId'])
+    if (management) {
+      uuid(management.apiId)
+      if (management.sourceId !== undefined) { uuid(management.sourceId) }
+      if (data.changes.length !== 2) { throw new WorkspaceError('INVALID_REQUEST') }
+    }
     for (const raw of data.changes.slice(1)) {
+      if (management) {
+        const change = object(raw, ['action', 'kind', 'id', 'expectedHash', 'json'], ['action', 'kind', 'id', 'expectedHash'])
+        if (change.kind !== 'api' || change.id !== management.apiId) { throw new WorkspaceError('INVALID_REQUEST') }
+        uuid(change.id)
+        if (change.action === 'put') {
+          text(change.json)
+          if (change.expectedHash !== null && !isHash(change.expectedHash)) { throw new WorkspaceError('INVALID_REQUEST') }
+          if (Buffer.byteLength(change.json) > 8 * 1024 * 1024) { throw new WorkspaceError('PAYLOAD_TOO_LARGE') }
+          changes.push({ action: 'put', kind: 'api', id: change.id, expectedHash: change.expectedHash, json: change.json })
+          continue
+        }
+      }
       const change = object(raw, ['action', 'kind', 'id', 'expectedHash'])
       uuid(change.id)
       if (change.action !== 'delete' || change.kind !== 'api' || !isHash(change.expectedHash)) { throw new WorkspaceError('INVALID_REQUEST') }
@@ -143,6 +168,24 @@ export class WorkspaceService {
     catch { throw new WorkspaceError('DOCUMENT_INVALID') }
     const previous = treeReferences(original.collections)
     const removed = new Set(changes.slice(1).map(change => change.id))
+    if (management) {
+      const change = changes[1]
+      try {
+        if (stableJson(withoutApi(original.collections, change.id)) !== stableJson(withoutApi(candidate.collections as CollectionTree, change.id))) {
+          throw new WorkspaceError('INVALID_REQUEST')
+        }
+        const stored = snapshot.apis.find(api => api.id === change.id)
+        const source = snapshot.apis.find(api => api.id === management.sourceId)
+        if (management.sourceId !== undefined && (!source || stored || change.action !== 'put')) { throw new WorkspaceError('INVALID_REQUEST') }
+        if (change.action === 'put') {
+          const api = JSON.parse(change.json)
+          const base = stored ?? source
+          const expected = managedApi(change.id, api.defaultPresetId, { name: api.name, method: api.method, url: api.url }, base ? JSON.parse(base.json) : undefined)
+          if (stableJson(expected) !== stableJson(api)) { throw new WorkspaceError('INVALID_REQUEST') }
+        }
+      } catch { throw new WorkspaceError('INVALID_REQUEST') }
+      return { ...await this.writer.commit(scope, request), history: 'not-required' }
+    }
     for (const [id, parent] of previous.apiParents) {
       // 폴더 이동은 허용하지만 API만 다른 부모로 옮기거나 개별 삭제하는 것은 제한합니다.
       if (removed.has(id) ? next.parents.has(parent) : next.apiParents.get(id) !== parent) {

@@ -10,7 +10,7 @@ import type { CollectionDeleteTarget, CollectionDialogTarget } from '../types'
 
 type CollectionSidebarProps = {
   readOnly?: boolean
-  apiReadOnly?: boolean
+  onDuplicateApi?: (request: SampleRequest) => void
   onReorder?: (kind: 'collection' | 'folder', id: string, direction: -1 | 1) => void
   collections: WorkspaceCollection[]
   folders: WorkspaceFolder[]
@@ -29,9 +29,10 @@ type CollectionActionsProps = {
   onAddApi?: () => void
   onMoveUp?: () => void
   onMoveDown?: () => void
+  onDuplicate?: () => void
 }
 
-function CollectionActions({ name, onEdit, onDelete, onAddFolder, onAddApi, onMoveUp, onMoveDown }: CollectionActionsProps) {
+function CollectionActions({ name, onEdit, onDelete, onAddFolder, onAddApi, onMoveUp, onMoveDown, onDuplicate }: CollectionActionsProps) {
   const itemClass = 'collection-menu-item flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-xs outline-none focus:bg-accent focus:text-accent-foreground'
   return (
     <DropdownMenu.Root>
@@ -43,6 +44,7 @@ function CollectionActions({ name, onEdit, onDelete, onAddFolder, onAddApi, onMo
           {onAddApi && <DropdownMenu.Item className={itemClass} onSelect={onAddApi}><Plus className="size-3.5" aria-hidden="true" />API 추가</DropdownMenu.Item>}
           {onAddFolder && <DropdownMenu.Item className={itemClass} onSelect={onAddFolder}><Folder className="size-3.5" aria-hidden="true" />폴더 추가</DropdownMenu.Item>}
           <DropdownMenu.Item className={itemClass} onSelect={onEdit}><Pencil className="size-3.5" aria-hidden="true" />수정</DropdownMenu.Item>
+          {onDuplicate && <DropdownMenu.Item className={itemClass} onSelect={onDuplicate}>복제</DropdownMenu.Item>}
           {onMoveUp && <DropdownMenu.Item className={itemClass} onSelect={onMoveUp}>위로 이동</DropdownMenu.Item>}
           {onMoveDown && <DropdownMenu.Item className={itemClass} onSelect={onMoveDown}>아래로 이동</DropdownMenu.Item>}
           <DropdownMenu.Separator className="collection-menu-divider my-1 h-px bg-border" />
@@ -53,7 +55,7 @@ function CollectionActions({ name, onEdit, onDelete, onAddFolder, onAddApi, onMo
   )
 }
 
-export function CollectionSidebar({ collections, folders, requests, selectedId, onSelect, onEdit, onDelete, onReorder, apiReadOnly, readOnly = false }: CollectionSidebarProps) {
+export function CollectionSidebar({ collections, folders, requests, selectedId, onSelect, onEdit, onDelete, onReorder, onDuplicateApi, readOnly = false }: CollectionSidebarProps) {
   const [search, setSearch] = useState('')
   const [collapsed, setCollapsed] = useState<string[]>([])
   const term = search.trim().toLowerCase()
@@ -79,7 +81,8 @@ export function CollectionSidebar({ collections, folders, requests, selectedId, 
           variant={selectedId === request.id ? 'secondary' : 'ghost'} aria-current={selectedId === request.id ? 'page' : undefined} onClick={() => onSelect(request)}>
           <HttpMethodBadge method={request.method} /><span className="collection-request-name">{request.name}</span>
         </Button>
-        {!readOnly && !apiReadOnly && <CollectionActions name={request.name}
+        {!readOnly && <CollectionActions name={request.name}
+          onDuplicate={onDuplicateApi ? () => onDuplicateApi(request) : undefined}
           onEdit={() => onEdit({ kind: 'api', collectionId: request.collectionId, folderId: request.folderId, request })}
           onDelete={() => onDelete({ kind: 'api', id: request.id, name: request.name })} />}
       </div>
@@ -111,7 +114,7 @@ export function CollectionSidebar({ collections, folders, requests, selectedId, 
                   {expanded ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}<Folder aria-hidden="true" /><span className="truncate">{collection.name}</span>
                 </Button>
                 {!readOnly && <CollectionActions name={collection.name}
-                  onAddApi={apiReadOnly ? undefined : () => addItem({ kind: 'api', collectionId: collection.id, folderId: null })}
+                  onAddApi={() => addItem({ kind: 'api', collectionId: collection.id, folderId: null })}
                   onMoveUp={!term && onReorder && collections[0] !== collection ? () => onReorder('collection', collection.id, -1) : undefined}
                   onMoveDown={!term && onReorder && collections.at(-1) !== collection ? () => onReorder('collection', collection.id, 1) : undefined}
                   onAddFolder={() => addItem({ kind: 'folder', collectionId: collection.id })}
@@ -131,7 +134,7 @@ export function CollectionSidebar({ collections, folders, requests, selectedId, 
                             {folderExpanded ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}<Folder aria-hidden="true" /><span className="truncate">{folder.name}</span>
                           </Button>
                           {!readOnly && <CollectionActions name={folder.name}
-                            onAddApi={apiReadOnly ? undefined : () => addItem({ kind: 'api', collectionId: collection.id, folderId: folder.id })}
+                            onAddApi={() => addItem({ kind: 'api', collectionId: collection.id, folderId: folder.id })}
                             onMoveUp={!term && onReorder && collectionFolders[0] !== folder ? () => onReorder('folder', folder.id, -1) : undefined}
                             onMoveDown={!term && onReorder && collectionFolders.at(-1) !== folder ? () => onReorder('folder', folder.id, 1) : undefined}
                             onEdit={() => onEdit({ kind: 'folder', collectionId: collection.id, folder })}

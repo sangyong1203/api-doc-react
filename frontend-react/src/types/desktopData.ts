@@ -91,7 +91,20 @@ export type WorkspaceCommit = {
   expectedRevision: ContentHash
   /** 기존 API 저장에는 필수이며 컬렉션·폴더 트리 저장에서는 생략합니다. */
   selectedPresetId?: EntityId
+  apiManagement?: { apiId: EntityId; sourceId?: EntityId }
   changes: Array<PutDocument | DeleteDocument>
+}
+
+/** 새 API와 복제본은 저장된 공유 데이터만 사용합니다. */
+export function managedApi(id: EntityId, presetId: EntityId, info: Pick<SharedApi, 'name' | 'method' | 'url'>, source?: SharedApi): SharedApi {
+  if (source) {
+    return { ...source, ...info, id, defaultPresetId: source.defaultPresetId }
+  }
+  return { formatVersion: 1, id, ...info,
+    request: { path: [], query: [], headers: [], body: { format: 'json', json: [], multipart: [] } },
+    response: { success: [], errors: [] }, documentation: { description: '', requestExample: '', responseExample: '' },
+    defaultPresetId: presetId, presets: [{ id: presetId, name: '입력 세트 1', description: '',
+      values: { path: {}, query: {}, headers: {}, body: { fields: {}, enabled: {} }, multipart: {} } }] }
 }
 export type CommittedWorkspace = {
   operationId: EntityId
