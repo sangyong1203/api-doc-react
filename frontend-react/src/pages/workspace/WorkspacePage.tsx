@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Braces, FolderOpen } from 'lucide-react'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { ApiDocumentationDialog } from '@/features/documentation/components/ApiDocumentationDialog'
@@ -89,7 +89,6 @@ export function WorkspacePage() {
       if (existing) {
         if (existing.loaded?.connection.handle !== connection.handle) { await desktop.release({ requestId: crypto.randomUUID(), payload: { handle: connection.handle } }) }
         setSelectedId(id)
-        if (existing.loaded?.snapshot.revision !== snapshot.revision) { setFolderError('이미 열려 있는 작업 공간입니다. 현재 편집은 유지하며 변경된 파일을 자동 적용하지 않았습니다.') }
       } else {
         try {
           const loaded = decodeFolderWorkspace(connection, snapshot)
@@ -128,7 +127,10 @@ export function WorkspacePage() {
       {workspaces.map((workspace) => (
         // 편집 화면을 유지해 미저장 초안·파일 선택·열린 탭과 기능별 로컬 상태를 보존합니다.
         <div className="workspace-session" key={workspace.id} hidden={workspace.id !== selectedId}>
-          <WorkspaceSession workspace={workspace} workspaces={workspaces} onSelect={setSelectedId} onCreate={createWorkspace} onOpen={() => { void openWorkspace() }} native={native} busy={busy} folderError={folderError} onSnapshot={(snapshot) => setWorkspaces(current => current.map(item => item.id === workspace.id && item.loaded ? { ...item, loaded: { ...item.loaded, snapshot } } : item))} />
+          <WorkspaceSession workspace={workspace} workspaces={workspaces} visible={workspace.id === selectedId} onSelect={setSelectedId} onCreate={createWorkspace} onOpen={() => { void openWorkspace() }} native={native} busy={busy} folderError={folderError} onSnapshot={(snapshot, refreshed) => setWorkspaces(current => current.map(item => {
+            if (item.id !== workspace.id || !item.loaded) { return item }
+            return refreshed ? { ...refreshed.workspace, loaded: refreshed } : { ...item, loaded: { ...item.loaded, snapshot } }
+          }))} />
         </div>
       ))}
     </div>
@@ -137,6 +139,7 @@ export function WorkspacePage() {
 
 type WorkspaceSessionProps = {
   workspace: SessionWorkspace
+  visible: boolean
   workspaces: Workspace[]
   onSelect: (id: string) => void
   onCreate: (name: string) => Promise<CreateWorkspaceResult>
@@ -144,10 +147,10 @@ type WorkspaceSessionProps = {
   native: boolean
   busy: boolean
   folderError: string | null
-  onSnapshot: (snapshot: WorkspaceSnapshot) => void
+  onSnapshot: (snapshot: WorkspaceSnapshot, refreshed?: FolderWorkspace) => void
 }
 
-function WorkspaceSession({ workspace, workspaces, onSelect, onCreate, onOpen, native, busy, folderError, onSnapshot }: WorkspaceSessionProps) {
+function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, onOpen, native, busy, folderError, onSnapshot }: WorkspaceSessionProps) {
   const loaded = workspace.loaded
   const initialRequests = loaded?.requests ?? (workspace.id === INITIAL_WORKSPACE.id ? SAMPLE_REQUESTS : [])
   const [documentOpen, setDocumentOpen] = useState(false)
@@ -166,6 +169,9 @@ function WorkspaceSession({ workspace, workspaces, onSelect, onCreate, onOpen, n
   const [treePending, setTreePending] = useState(false)
   const [treeError, setTreeError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [externalChange, setExternalChange] = useState<'changed' | 'unreadable' | null>(null)
+  const [externalError, setExternalError] = useState<string | null>(null)
+  const [applyingFiles, setApplyingFiles] = useState(false)
   const [pendingSaveId, setPendingSaveId] = useState<string | null>(null)
   const [saveUnconfirmed, setSaveUnconfirmed] = useState(false)
   const [confirmation, setConfirmation] = useState<{
@@ -178,6 +184,8 @@ function WorkspaceSession({ workspace, workspaces, onSelect, onCreate, onOpen, n
   const [deleteTarget, setDeleteTarget] = useState<CollectionDeleteTarget | null>(null)
   const [tabs, setTabs] = useState<WorkspaceTab[]>(() => initialRequests[0] ? [createTab(initialRequests[0], loaded?.presetsByApi[initialRequests[0].id]?.find(p => p.id === loaded.defaultPresets[initialRequests[0].id]))] : [])
   const [activeId, setActiveId] = useState<string | null>(initialRequests[0]?.id ?? null)
+  const latestTabs = useRef(tabs)
+  useLayoutEffect(() => { latestTabs.current = tabs }, [tabs])
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   const activeTab = tabs.find((tab) => tab.request.id === activeId)
   const deleteRequests = deleteTarget ? requests.filter((request) => deleteTarget.kind === 'collection'
@@ -190,7 +198,7 @@ function WorkspaceSession({ workspace, workspaces, onSelect, onCreate, onOpen, n
   const runningDeleteCount = affectedTabs.filter((tab) => tab.execution.status === 'running').length
   useAppCloseProtection(
     tabs.some((tab) => JSON.stringify(tab.request) !== JSON.stringify(tab.saved)),
-    saving || tabs.some((tab) => tab.execution.status === 'running'),
+    saving || applyingFiles || tabs.some((tab) => tab.execution.status === 'running'),
   )
 
   useEffect(() => {
@@ -199,6 +207,86 @@ function WorkspaceSession({ workspace, workspaces, onSelect, onCreate, onOpen, n
       pendingTimers.forEach((timer) => clearTimeout(timer))
     }
   }, [])
+
+  const handle = loaded?.connection.handle
+  useEffect(() => {
+    const desktop = window.apidocDesktop?.workspace
+    if (!visible || !handle || !desktop) { return }
+    const { snapshot } = desktop
+    const workspaceHandle = handle
+    let stopped = false, checking = false
+    async function checkFiles() {
+      const base = snapshotRef.current
+      if (!base || checking || saveBusy.current || treeSave.current || folderSave.current) { return }
+      checking = true
+      try {
+        const result = await snapshot({ requestId: crypto.randomUUID(), payload: { handle: workspaceHandle } })
+        if (!stopped && !saveBusy.current && !treeSave.current && !folderSave.current && snapshotRef.current === base) {
+          const state = result.ok
+            ? result.data.revision === base.revision ? null : 'changed'
+            : 'unreadable'
+          setExternalChange(state)
+          if (!state) { setExternalError(null) }
+        }
+      } catch {
+        if (!stopped && !saveBusy.current && !treeSave.current && !folderSave.current && snapshotRef.current === base) { setExternalChange('unreadable') }
+      } finally { checking = false }
+    }
+    void checkFiles()
+    const interval = window.setInterval(() => { void checkFiles() }, 3000)
+    window.addEventListener('focus', checkFiles)
+    return () => { stopped = true; window.clearInterval(interval); window.removeEventListener('focus', checkFiles) }
+  }, [handle, visible])
+
+  async function applyExternalFiles() {
+    const desktop = window.apidocDesktop?.workspace, base = snapshotRef.current
+    if (!desktop || !loaded || !base || saveBusy.current || treeSave.current || folderSave.current) { return }
+    saveBusy.current = true
+    setApplyingFiles(true)
+    setExternalError(null)
+    try {
+      const result = await desktop.snapshot({ requestId: crypto.randomUUID(), payload: { handle: loaded.connection.handle } })
+      if (!result.ok) { setExternalChange('unreadable'); setExternalError(result.error.message); return }
+      if (result.data.revision === base.revision) { setExternalChange(null); return }
+      const { name } = JSON.parse(result.data.workspace.json) as { name: string }
+      const next = decodeFolderWorkspace({ ...loaded.connection, name }, result.data)
+      const nextRequests = new Map(next.requests.map(request => [request.id, request]))
+      const previousHashes = new Map(base.apis.map(document => [document.id, document.hash]))
+      const nextHashes = new Map(result.data.apis.map(document => [document.id, document.hash]))
+      const changed = (tab: WorkspaceTab) => {
+        const request = nextRequests.get(tab.request.id)
+        return !request || previousHashes.get(request.id) !== nextHashes.get(request.id)
+          || request.collectionId !== tab.saved.collectionId || request.folderId !== tab.saved.folderId
+      }
+      const current = latestTabs.current
+      const conflicts = current.filter(tab => changed(tab) && JSON.stringify(tab.request) !== JSON.stringify(tab.saved))
+      if (conflicts.length) {
+        setExternalError(`미저장 편집과 겹치는 API가 있습니다. 변경을 보관하거나 해당 탭에서 편집을 버린 뒤 다시 반영해 주세요. (${conflicts.map(tab => tab.saved.name).join(', ')})`)
+        return
+      }
+      const updated = current.flatMap(tab => {
+        if (!changed(tab)) { return [tab] }
+        const request = nextRequests.get(tab.request.id)
+        if (!request) { return [] }
+        const presets = next.presetsByApi[request.id]
+        return [createTab(request, presets.find(preset => preset.id === tab.selectedPresetId)
+          ?? presets.find(preset => preset.id === next.defaultPresets[request.id]))]
+      })
+      const remaining = new Set(updated.map(tab => tab.request.id))
+      snapshotRef.current = result.data
+      onSnapshot(result.data, next)
+      setCollections(next.collections)
+      setFolders(next.folders)
+      setRequests(next.requests)
+      setPresetsByApi(next.presetsByApi)
+      setDefaultPresets(next.defaultPresets)
+      setTabs(updated)
+      setActiveId(id => id && remaining.has(id) ? id : updated[0]?.request.id ?? null)
+      setRequestError(null)
+      setExternalChange(null)
+    } catch { setExternalError('작업 폴더를 읽지 못했습니다. 현재 편집을 유지한 채 다시 시도해 주세요.') }
+    finally { saveBusy.current = false; setApplyingFiles(false) }
+  }
 
   function updateTab(id: string, update: (tab: WorkspaceTab) => WorkspaceTab) {
     setTabs((current) => current.map((tab) => tab.request.id === id ? update(tab) : tab))
@@ -650,9 +738,13 @@ function WorkspaceSession({ workspace, workspaces, onSelect, onCreate, onOpen, n
       </header>
       <Separator />
       {folderError && <p className="workspace-folder-error px-4 py-2 text-sm text-error" role="alert">{folderError}</p>}
+      {externalChange && <div className="workspace-external-change flex items-center gap-3 px-4 py-2 text-sm" role="status">
+        <span>{externalError ?? (externalChange === 'changed' ? '작업 폴더의 파일이 외부에서 변경됐습니다.' : '작업 폴더의 파일을 확인할 수 없습니다. 파일 변경이 끝난 후 다시 시도해 주세요.')}</span>
+        <Button variant="outline" size="sm" disabled={applyingFiles || saving || treePending || Boolean(pendingSaveId) || Boolean(editTarget || deleteTarget || confirmation)} onClick={() => { void applyExternalFiles() }}>파일 변경 반영</Button>
+      </div>}
       {loaded && <p className="workspace-storage-notice px-4 py-2 text-xs text-muted-foreground" role="status">저장 버튼으로 현재 API의 명세와 선택한 입력 세트를 공유 파일에 저장합니다. 일반 입력에는 공유 가능한 값을 사용해 주세요. 비밀 실제값·선택 파일은 저장하지 않으며 실제 호출은 아직 지원하지 않습니다.{loaded.hasSecretRefs ? ' 비밀 참조는 미입력으로 표시하며 실제값을 복원하지 않았습니다.' : ''}</p>}
       <div className="workspace-body">
-        <CollectionSidebar readOnly={saving || treePending} collections={collections} folders={folders} requests={requests} selectedId={activeId ?? undefined} onSelect={openRequest} onEdit={beginEdit}
+        <CollectionSidebar readOnly={saving || treePending || applyingFiles} collections={collections} folders={folders} requests={requests} selectedId={activeId ?? undefined} onSelect={openRequest} onEdit={beginEdit}
           onDuplicateApi={loaded ? request => beginEdit({ kind: 'api', collectionId: request.collectionId, folderId: request.folderId, copySource: request }) : undefined}
           onDelete={(target) => { setTreeError(null); setDeleteTarget(target) }}
           onReorder={loaded ? (kind, id, direction) => {
@@ -675,7 +767,7 @@ function WorkspaceSession({ workspace, workspaces, onSelect, onCreate, onOpen, n
             <TabsContent className="workspace-content" key={activeTab.request.id} value={activeTab.request.id}>
               <RequestToolbar
                 fileWorkspace={Boolean(loaded)}
-                saving={saving}
+                saving={saving || applyingFiles}
                 savePending={saveUnconfirmed && pendingSaveId === activeTab.request.id}
                 saveBlocked={treePending || Boolean(pendingSaveId && pendingSaveId !== activeTab.request.id)}
                 request={activeTab.request}

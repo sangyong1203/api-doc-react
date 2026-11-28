@@ -1,5 +1,7 @@
 // 전용 프로필의 Electron에서 선택 응답 외의 UI·IPC·파일 처리를 실제 검증합니다.
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -22,6 +24,7 @@ const manifestBefore = await readFile(path.join(folder, 'workspace.json'), 'utf8
 await writeFile(path.join(invalid, 'workspace.json'), '{invalid json')
 let patched = false
 const visible = '.workspace-session:not([hidden])'
+const git = (directory, ...args) => promisify(execFile)('git', ['-C', directory, '-c', 'user.name=APIDOC Test', '-c', 'user.email=apidoc@example.invalid', '-c', 'commit.gpgSign=false', ...args])
 async function wait(expression) {
   for (let attempt = 0; attempt < 150; attempt++) { if (await renderer.evaluate(expression)) { return }
     await delay(100) }
@@ -138,6 +141,34 @@ try {
   await wait(`document.querySelector(${JSON.stringify(`${visible} .url-input`)})?.value==='/edited-during-save'`)
   assert.equal(await renderer.evaluate(`document.querySelector(${JSON.stringify(`${visible} .request-save`)})?.disabled`), true)
   assert.equal(await renderer.evaluate(`document.querySelector(${JSON.stringify(`${visible} input[aria-label="Query params 1행 값"]`)}).value`), '[7, 8]')
+  const externalMessage = `${visible} .workspace-external-change`
+  const beforeExternal = await readFile(apiFile, 'utf8')
+  await writeFile(apiFile, '{partial')
+  await wait(`document.querySelector('${externalMessage}')?.textContent.includes('확인할 수 없습니다')`)
+  assert.equal(await renderer.evaluate(`document.querySelector('${visible} .url-input').value`), '/edited-during-save')
+  await input(`${visible} .url-input`, '/unsaved-external-conflict')
+  const changedApi = { ...JSON.parse(beforeExternal), url: '/external-conflict' }
+  await writeFile(apiFile, JSON.stringify(changedApi))
+  await wait(`document.querySelector('${externalMessage}')?.textContent.includes('외부에서 변경')`)
+  await click(`${externalMessage} button`)
+  await wait(`document.querySelector('${externalMessage}')?.textContent.includes('미저장 편집과 겹치는 API')`)
+  assert.equal(await renderer.evaluate(`document.querySelector('${visible} .url-input').value`), '/unsaved-external-conflict')
+  await writeFile(apiFile, beforeExternal)
+  await wait(`!document.querySelector('${externalMessage}')`)
+  await input(`${visible} .url-input`, '/edited-during-save')
+  const peer = path.join(root, 'git-peer')
+  await git(folder, 'init', '-b', 'main')
+  await git(folder, 'add', 'workspace.json', 'apis', 'environments')
+  await git(folder, 'commit', '-m', 'Initial fixture')
+  await git(root, 'clone', '--local', folder, peer)
+  await writeFile(path.join(peer, 'apis', `${apiId}.json`), JSON.stringify({ ...changedApi, url: '/git-pulled-api' }))
+  await git(peer, 'commit', '-am', 'Edit API externally')
+  await git(folder, 'pull', '--ff-only', peer, 'main')
+  await wait(`document.querySelector('${externalMessage}')?.textContent.includes('외부에서 변경')`)
+  assert.equal(await renderer.evaluate(`document.querySelector('${visible} .url-input').value`), '/edited-during-save')
+  await click(`${externalMessage} button`)
+  await wait(`document.querySelector('${visible} .url-input')?.value === '/git-pulled-api'`)
+  console.log('External file UI passed: partial read, unsaved conflict, local Git pull, explicit apply.')
   async function menu(name, action) {
     await click(`${visible} button[aria-label="${name} 메뉴"]`)
     const index = await renderer.evaluate(`Array.from(document.querySelectorAll('.collection-menu > *')).findIndex(item => item.textContent === ${JSON.stringify(action)})`)

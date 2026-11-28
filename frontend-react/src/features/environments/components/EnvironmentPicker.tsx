@@ -11,10 +11,11 @@ const INITIAL_ENVIRONMENTS: Environment[] = [
 ]
 
 export function EnvironmentPicker({ initialEnvironments = INITIAL_ENVIRONMENTS, readOnly = false }: { initialEnvironments?: Environment[]; readOnly?: boolean }) {
-  const [environments, setEnvironments] = useState(initialEnvironments)
+  const [editableEnvironments, setEnvironments] = useState(initialEnvironments)
   const [selectedId, setSelectedId] = useState<string | null>(initialEnvironments[0]?.id ?? null)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const selected = environments.find((environment) => environment.id === selectedId)
+  const environments = readOnly ? initialEnvironments : editableEnvironments
+  const selected = environments.find((environment) => environment.id === selectedId) ?? environments[0]
 
   return (
     <div className="environment-picker">
@@ -27,7 +28,7 @@ export function EnvironmentPicker({ initialEnvironments = INITIAL_ENVIRONMENTS, 
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
           <DropdownMenu.Content className="environment-menu z-50 min-w-44 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md" align="end" sideOffset={4}>
-            <DropdownMenu.RadioGroup value={selectedId ?? ''} onValueChange={setSelectedId} className="environment-options max-h-64 overflow-y-auto">
+            <DropdownMenu.RadioGroup value={selected?.id ?? ''} onValueChange={setSelectedId} className="environment-options max-h-64 overflow-y-auto">
               {environments.map((environment) => (
                 <DropdownMenu.RadioItem className="environment-option relative flex cursor-pointer items-center rounded-md py-1.5 pr-3 pl-7 text-sm outline-none focus:bg-accent focus:text-accent-foreground" key={environment.id} value={environment.id}>
                   <DropdownMenu.ItemIndicator className="environment-option-check absolute left-2"><Check className="size-3.5" aria-hidden="true" /></DropdownMenu.ItemIndicator>
