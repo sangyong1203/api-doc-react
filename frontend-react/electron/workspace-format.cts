@@ -75,11 +75,15 @@ export function validateWorkspaceBundle(files: Record<string, string>): { id: st
         requireData(presets.length > 0)
         const presetIds = new Set<string>()
         const presetNames: Array<{ name: string }> = []
-        for (const value of presets) {
+        for (const [index, value] of presets.entries()) {
           const preset = object(value, ['id', 'name', 'description', 'values'])
           uuid(preset.id); name(preset.name); text(preset.description)
           requireData(!presetIds.has(preset.id)); presetIds.add(preset.id); presetNames.push({ name: preset.name })
-          validateHistory(JSON.stringify({ payloadVersion: 1, common: { method: data.method, url: data.url, request: data.request, response: data.response, documentation: data.documentation }, selectedPreset: { id: preset.id, name: preset.name, values: preset.values } }), String(data.id))
+          try {
+            validateHistory(JSON.stringify({ payloadVersion: 1, common: { method: data.method, url: data.url, request: data.request, response: data.response, documentation: data.documentation }, selectedPreset: { id: preset.id, name: preset.name, values: preset.values } }), String(data.id))
+          } catch {
+            throw new WorkspaceError('DOCUMENT_INVALID', `공통 요청·응답 명세 또는 ${index + 1}번째 입력 세트가 유효하지 않습니다. 필드 형식과 필수값을 확인해 주세요.`)
+          }
         }
         uniqueNames(presetNames)
         requireData(presetIds.has(data.defaultPresetId))

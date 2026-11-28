@@ -165,7 +165,10 @@ export class WorkspaceWriter {
         else { await this.apply(scope, record, mode); await this.finish(scope, record) }
         return operationStatus(await this.journal.read(scope, operationId))
       } catch (error) {
-        if (error instanceof WorkspaceError && ['FILE_CONFLICT', 'PATH_NOT_ALLOWED', 'DOCUMENT_INVALID'].includes(error.code)) {
+        if (error instanceof WorkspaceError && error.code === 'FILE_CONFLICT') {
+          throw new WorkspaceError('WORKSPACE_RECOVERY_REQUIRED', '작업 폴더의 파일이 복구 기록과 달라 복구를 멈췄습니다. 외부 변경을 확인해 주세요.')
+        }
+        if (error instanceof WorkspaceError && ['PATH_NOT_ALLOWED', 'DOCUMENT_INVALID'].includes(error.code)) {
           throw new WorkspaceError('WORKSPACE_RECOVERY_REQUIRED', error.message)
         }
         throw new WorkspaceError('WORKSPACE_RECOVERY_REQUIRED')

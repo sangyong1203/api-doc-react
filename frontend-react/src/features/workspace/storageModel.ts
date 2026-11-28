@@ -79,16 +79,18 @@ export function encodeApiEdit(snapshot: WorkspaceSnapshot, request: SampleReques
     return { id: row.id, name: row.name, type: field?.type ?? 'string', required: path || (field?.required ?? false), description: field?.description ?? '',
       ...(query ? { arrayFormat: field?.queryArrayFormat ?? 'repeat' } : {}) }
   }
-  const rows = (rows: RequestField[], originals: Record<string, Cell>, fileFields = false) => Object.fromEntries(rows.map(row => {
+  const secretError = (section: string, index: number) =>
+    new Error(`입력 세트 ‘${selected.name}’의 ${section} ${index + 1}번째 필드에 비밀 참조가 있습니다. 해당 값을 비운 뒤 저장해 주세요.`)
+  const rows = (section: string, rows: RequestField[], originals: Record<string, Cell>, fileFields = false) => Object.fromEntries(rows.map((row, index) => {
     const old = originals[row.id]
-    if (old?.secretRef && row.value !== '') { throw new Error('비밀 참조의 실제값은 공유 파일에 저장할 수 없습니다. 해당 입력을 비운 뒤 저장해 주세요.') }
+    if (old?.secretRef && row.value !== '') { throw secretError(section, index) }
     return [row.id, fileFields && request.schema?.fields[row.id]?.type === 'file' ? { enabled: row.enabled }
       : old?.secretRef ? { enabled: row.enabled, secretRef: old.secretRef } : { enabled: row.enabled, value: row.value }]
   }))
   const body = request.schema?.body ?? []
   const bodyFields = Object.fromEntries(body.filter(field => !['object', 'array', 'object array'].includes(field.type)).map(field => {
     const old = selected.values.body.fields[field.id], value = request.bodyValues?.[field.id] ?? ''
-    if (typeof old === 'object' && value !== '') { throw new Error('비밀 참조의 실제값은 공유 파일에 저장할 수 없습니다. 해당 입력을 비운 뒤 저장해 주세요.') }
+    if (typeof old === 'object' && value !== '') { throw secretError('JSON 본문', body.indexOf(field)) }
     return [field.id, typeof old === 'object' ? { secretRef: old.secretRef } : value]
   }))
   const allowed = (values: SharedValues): SharedValues => {
@@ -96,8 +98,8 @@ export function encodeApiEdit(snapshot: WorkspaceSnapshot, request: SampleReques
     return { path: pick(values.path, request.pathParams.map(row => row.id)), query: pick(values.query, request.queryParams.map(row => row.id)), headers: pick(values.headers, request.headers.map(row => row.id)),
       body: { fields: pick(values.body.fields, body.map(field => field.id)), enabled: pick(values.body.enabled, body.map(field => field.id)) }, multipart: pick(values.multipart, (request.multipartFields ?? []).map(row => row.id)) }
   }
-  const values: SharedValues = { path: rows(request.pathParams, selected.values.path), query: rows(request.queryParams, selected.values.query), headers: rows(request.headers, selected.values.headers),
-    body: { fields: bodyFields, enabled: Object.fromEntries(Object.entries(request.bodyEnabled ?? {}).filter(([id]) => body.some(field => field.id === id))) }, multipart: rows(request.multipartFields ?? [], selected.values.multipart, true) }
+  const values: SharedValues = { path: rows('Path', request.pathParams, selected.values.path), query: rows('Query', request.queryParams, selected.values.query), headers: rows('Headers', request.headers, selected.values.headers),
+    body: { fields: bodyFields, enabled: Object.fromEntries(Object.entries(request.bodyEnabled ?? {}).filter(([id]) => body.some(field => field.id === id))) }, multipart: rows('Multipart', request.multipartFields ?? [], selected.values.multipart, true) }
   return { formatVersion: 1, id: api.id, name: api.name, method: request.method, url: request.url,
     request: { path: request.pathParams.map(row => spec(row, false, true)), query: request.queryParams.map(row => spec(row, true)), headers: request.headers.map(row => spec(row)),
       body: { format: request.bodyFormat ?? 'json', json: body.map(({ id, name, type, required, description, parentId }) => ({ id, name, type, required, description, parentId })), multipart: (request.multipartFields ?? []).map(row => spec(row)) } },

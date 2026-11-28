@@ -79,7 +79,12 @@ test('비밀 참조 입력에 실제값을 넣으면 공유 DTO를 만들지 않
       const entry = Object.entries(preset.values[channel]).find(([, cell]) => cell.secretRef)
       if (!entry) { continue }
       const edited = { ...request, [key]: request[key].map(row => row.id === entry[0] ? { ...row, value: 'private-token' } : row) }
-      assert.throws(() => encodeApiEdit(snapshot, edited, selected), /비밀 참조/)
+      assert.throws(() => encodeApiEdit(snapshot, edited, selected), error => {
+        assert.match(error.message, /번째 필드에 비밀 참조/)
+        assert.ok(error.message.includes(preset.name))
+        assert.ok(!error.message.includes('private-token'))
+        return true
+      })
       checked = true
     }
   }

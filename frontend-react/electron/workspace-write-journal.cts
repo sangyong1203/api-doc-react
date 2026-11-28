@@ -121,7 +121,7 @@ export class WorkspaceWriteJournal {
       } finally { await handle.close() }
     } catch (error) {
       if (!found && error instanceof Error && 'code' in error && error.code === 'ENOENT') { return null }
-      throw new WorkspaceError('WORKSPACE_RECOVERY_REQUIRED')
+      throw new WorkspaceError('WORKSPACE_RECOVERY_REQUIRED', '복구 기록을 읽거나 검증할 수 없습니다. 작업 폴더와 복구 기록을 보존한 채 기록 상태를 확인해 주세요.')
     }
   }
   async list(scope: WriteScope): Promise<WriteJournal[]> {
