@@ -26,7 +26,7 @@
 */
 
 let Excel = {}
-Excel.make = async function (sheetArr, fileName) {
+async function buildWorkbook(sheetArr, fileName) {
     await import('./XLSX.min.js')
     const XLSX = window.XLSX
     let wb = XLSX.utils.book_new()
@@ -251,7 +251,19 @@ Excel.make = async function (sheetArr, fileName) {
         wb.SheetNames.push(sheet.name)
         wb.Sheets[sheet.name] = ws
     })
-    XLSX.writeFile(wb, fileName + '.xlsx', { cellStyles: true, bookImages: true, bookSST: false })
+    return { XLSX, wb }
+}
+
+const writeOptions = { cellStyles: true, bookImages: true, bookSST: false }
+
+Excel.make = async function (sheetArr, fileName) {
+    const { XLSX, wb } = await buildWorkbook(sheetArr, fileName)
+    XLSX.writeFile(wb, fileName + '.xlsx', writeOptions)
+}
+
+Excel.toBytes = async function (sheetArr, fileName) {
+    const { XLSX, wb } = await buildWorkbook(sheetArr, fileName)
+    return new Uint8Array(XLSX.write(wb, { ...writeOptions, bookType: 'xlsx', type: 'array', compression: true }))
 }
 
 export default Excel

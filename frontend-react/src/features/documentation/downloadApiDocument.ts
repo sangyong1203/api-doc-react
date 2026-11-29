@@ -69,5 +69,13 @@ export function createApiDocumentSheet(request: SampleRequest): ExcelSheet {
 export async function downloadApiDocument(request: SampleRequest) {
   const { default: Excel } = await import('@/lib/xlsx/Excel.module.js')
   const fileName = Array.from(request.name, (char) => char.charCodeAt(0) < 32 || '<>:"/\\|?*'.includes(char) ? '_' : char).join('').trim().slice(0, 100) || 'API 문서'
-  await Excel.make([createApiDocumentSheet(request)], fileName)
+  const sheets = [createApiDocumentSheet(request)]
+  if (window.apidocDesktop) {
+    const bytes = await Excel.toBytes(sheets, fileName)
+    const result = await window.apidocDesktop.saveApiDocument({ requestId: crypto.randomUUID(), payload: { name: fileName, bytes } })
+    if (!result.ok) { throw new Error(result.error.message) }
+    return result.data
+  }
+  await Excel.make(sheets, fileName)
+  return 'downloaded' as const
 }

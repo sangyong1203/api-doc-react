@@ -9,6 +9,7 @@ import type { PersonalDatabase } from './personal-database.cjs'
 import { WorkspaceService, workspaceResult } from './workspace-service.cjs'
 import { WorkspaceWriter } from './workspace-writer.cjs'
 import { WorkspaceError } from './workspace-format.cjs'
+import { writeResponseFile } from './http-response-file.cjs'
 import { isAppCloseState, isTrustedAppUrl, isTrustedIpcSender } from './ipc-security.cjs'
 
 const APP_ORIGIN = 'apidoc://app'
@@ -79,6 +80,47 @@ function registerWorkspaceIpc() {
     const trusted = !closeInProgress && isTrustedIpcSender(event, mainWindow?.webContents ?? null, devUrl)
     const owner = { windowId: event.sender.id, frame: event.senderFrame! }
     return workspaceResult(request, trusted, async payload => (await getWorkspaceService()).executeHttp(owner, payload))
+  })
+  ipcMain.handle('document:save-xlsx', (event, request: unknown) => {
+    const window = mainWindow
+    const frame = event.senderFrame
+    const trusted = () => !closeInProgress && Boolean(window && !window.isDestroyed() && mainWindow === window
+      && window.webContents.mainFrame === frame && isTrustedIpcSender(event, window.webContents, devUrl))
+    const assertCurrent = () => {
+      if (!trusted()) { throw new WorkspaceError('ACCESS_DENIED') }
+    }
+    return workspaceResult(request, trusted(), async payload => {
+      if (!payload || typeof payload !== 'object' || Object.keys(payload).length !== 2
+        || !('name' in payload) || typeof payload.name !== 'string' || !payload.name || payload.name.length > 100
+        || /[<>:"/\\|?*]/.test(payload.name) || Array.from(payload.name).some(char => char.charCodeAt(0) < 32)
+        || !('bytes' in payload) || !(payload.bytes instanceof Uint8Array)
+        || payload.bytes.byteLength < 4 || payload.bytes.byteLength > 32 * 1024 * 1024) {
+        throw new WorkspaceError('INVALID_REQUEST')
+      }
+      const bytes = Buffer.from(payload.bytes)
+      if (bytes.readUInt32LE(0) !== 0x04034b50) { throw new WorkspaceError('INVALID_REQUEST') }
+      assertCurrent()
+      const { canceled, filePath } = await dialog.showSaveDialog(window!, {
+        title: 'API 문서 저장',
+        defaultPath: path.join(app.getPath('downloads'), payload.name + '.xlsx'),
+        filters: [{ name: 'Excel', extensions: ['xlsx'] }],
+      })
+      if (canceled || !filePath) { return 'cancelled' as const }
+      const target = /\.xlsx$/i.test(filePath) ? filePath : filePath + '.xlsx'
+      return writeResponseFile(target, bytes, async () => {
+        assertCurrent()
+        const result = await dialog.showMessageBox(window!, {
+          type: 'warning',
+          title: '파일 덮어쓰기',
+          message: '같은 이름의 파일을 덮어쓰시겠습니까?',
+          buttons: ['덮어쓰기', '취소'],
+          defaultId: 1,
+          cancelId: 1,
+          noLink: true,
+        })
+        return result.response === 0
+      }, assertCurrent)
+    })
   })
   ipcMain.handle('http:save-response', (event, request: unknown) => {
     const window = mainWindow

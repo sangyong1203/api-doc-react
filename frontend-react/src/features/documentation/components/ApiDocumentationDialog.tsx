@@ -14,10 +14,17 @@ type Props = {
 export function ApiDocumentationDialog({ request, onClose }: Props) {
   const [downloading, setDownloading] = useState(false)
   const [downloadError, setDownloadError] = useState('')
+  const [downloadStatus, setDownloadStatus] = useState('')
   async function download() {
     setDownloading(true)
     setDownloadError('')
-    try { await downloadApiDocument(request) }
+    setDownloadStatus('')
+    try {
+      const result = await downloadApiDocument(request)
+      if (result === 'saved' || result === 'cancelled') {
+        setDownloadStatus(result === 'saved' ? 'Excel 파일을 저장했습니다.' : '저장을 취소했습니다.')
+      }
+    }
     catch { setDownloadError('문서를 다운로드하지 못했습니다. 다시 시도해 주세요.') }
     finally { setDownloading(false) }
   }
@@ -27,6 +34,7 @@ export function ApiDocumentationDialog({ request, onClose }: Props) {
       <DialogDescription>현재 편집 중인 API 명세와 문서를 표시합니다. 설명과 예시는 요청 편집기의 문서 탭에서 작성할 수 있습니다.</DialogDescription>
       <ApiDocumentation request={request} />
       {downloadError && <p className="document-download-error text-sm text-error" role="alert">{downloadError}</p>}
+      {downloadStatus && <p className="document-download-status text-sm text-muted-foreground" role="status">{downloadStatus}</p>}
       <div className="document-dialog-actions flex shrink-0 items-center justify-end gap-2">
         <Button className="document-download" variant="outline" disabled={downloading} onClick={download}>
           <Download aria-hidden="true" />{downloading ? '다운로드 중…' : '다운로드'}

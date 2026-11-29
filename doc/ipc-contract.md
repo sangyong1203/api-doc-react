@@ -50,6 +50,7 @@ type DesktopResult<T> =
 | `http.execute` / `http:execute` | 작업 폴더 handle·실행 ID(UUID)·API ID·메서드·치환한 URL·헤더 목록·본문 텍스트 또는 순서가 있는 Multipart 항목 | HTTP 상태·헤더·본문·본문 유형·응답 Content-Type·소요 시간(ms)·크기(bytes)·전송한 본문 크기·자동 Content-Type |
 | `http.cancel` / `http:cancel` | 작업 폴더 handle·실행 ID | 일치하는 실행에 중단을 요청했으면 `true`, 없으면 `false` |
 | `http.saveResponse` / `http:save-response` | 작업 폴더 handle·바이너리 응답의 downloadId | 저장 완료(`saved`) 또는 취소(`cancelled`) |
+| `saveApiDocument` / `document:save-xlsx` | 기본 파일명·XLSX 바이트(최대 32 MiB) | 저장 완료(`saved`) 또는 취소(`cancelled`). 저장 경로는 Main의 네이티브 창에서 선택 |
 
 - Main은 신뢰된 주 프레임, 작업 폴더 handle, 현재 API의 소유 관계와 입력 형식을 검증한다. Renderer의 현재 편집 복사본을 사용하며 실행 시 파일을 저장하지 않는다.
 - `http`·`https`만 지원하며 URL 내 계정 정보와 사용자가 지정한 HTTP 프레이밍 헤더는 거부한다. HTTPS 인증서 검증은 항상 적용하며 검증 실패 시 `HTTP_NETWORK_FAILED`를 반환한다.

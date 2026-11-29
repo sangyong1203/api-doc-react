@@ -46,7 +46,7 @@ function commitStatus(value: unknown): boolean {
     && errorCodes.has(String(value.error.code)) && typeof value.error.message === 'string' && value.error.message.length <= 512
 }
 /** 고정 채널만 호출하고 응답의 추적 ID·형식을 확인합니다. 네이티브 선택 대기에는 timeout을 두지 않습니다. */
-async function workspaceCall<T>(channel: 'workspace:open' | 'workspace:create' | 'workspace:snapshot' | 'workspace:release' | 'workspace:commit' | 'workspace:commit-status' | 'personal:history' | 'personal:history-entry' | 'personal:environment-selection' | 'http:execute' | 'http:cancel' | 'http:save-response', request: DesktopRequest<unknown>, validate: (value: unknown) => boolean): Promise<DesktopResult<T>> {
+async function workspaceCall<T>(channel: 'workspace:open' | 'workspace:create' | 'workspace:snapshot' | 'workspace:release' | 'workspace:commit' | 'workspace:commit-status' | 'personal:history' | 'personal:history-entry' | 'personal:environment-selection' | 'http:execute' | 'http:cancel' | 'http:save-response' | 'document:save-xlsx', request: DesktopRequest<unknown>, validate: (value: unknown) => boolean): Promise<DesktopResult<T>> {
   const requestId = plain(request) && uuid(request.requestId) ? request.requestId : crypto.randomUUID()
   const fail = (code: 'INVALID_REQUEST' | 'IPC_UNAVAILABLE' | 'IPC_TIMEOUT'): DesktopResult<T> => ({ requestId, ok: false, error: { code, message: code === 'INVALID_REQUEST' ? '작업 폴더 요청을 확인해 주세요.' : code === 'IPC_TIMEOUT' ? '작업 폴더 응답을 확인할 수 없습니다. 다시 조회해 주세요.' : '작업 폴더 연결을 확인할 수 없습니다.' } })
   if (!plain(request) || !keys(request, ['requestId', 'payload']) || !uuid(request.requestId)) { return fail('INVALID_REQUEST') }
@@ -54,7 +54,7 @@ async function workspaceCall<T>(channel: 'workspace:open' | 'workspace:create' |
   try {
     const response: unknown = await Promise.race([
       ipcRenderer.invoke(channel, request),
-      new Promise<DesktopResult<T>>(resolve => { if (channel !== 'workspace:open' && channel !== 'workspace:create' && channel !== 'http:save-response') { timer = setTimeout(() => resolve(fail('IPC_TIMEOUT')), channel === 'http:execute' ? 35000 : channel === 'workspace:commit' ? 30000 : 15000) } }),
+      new Promise<DesktopResult<T>>(resolve => { if (channel !== 'workspace:open' && channel !== 'workspace:create' && channel !== 'http:save-response' && channel !== 'document:save-xlsx') { timer = setTimeout(() => resolve(fail('IPC_TIMEOUT')), channel === 'http:execute' ? 35000 : channel === 'workspace:commit' ? 30000 : 15000) } }),
     ])
     if (!plain(response) || response.requestId !== requestId || typeof response.ok !== 'boolean') { return fail('IPC_UNAVAILABLE') }
     if (response.ok) {
@@ -113,6 +113,7 @@ const httpBridge: DesktopBridge['http'] = {
   saveResponse: request => workspaceCall('http:save-response', request, value => value === 'saved' || value === 'cancelled'),
 }
 const bridge: DesktopBridge = {
+  saveApiDocument: request => workspaceCall('document:save-xlsx', request, value => value === 'saved' || value === 'cancelled'),
   workspace: Object.freeze(workspaceBridge),
   personal: Object.freeze(personalBridge),
   http: Object.freeze(httpBridge),

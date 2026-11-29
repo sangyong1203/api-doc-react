@@ -8,6 +8,18 @@ globalThis.window = testWindow
 await import('./XLSX.min.js')
 const XLSX = testWindow.XLSX
 
+test('데스크톱 저장에 전달하는 XLSX 바이트에서 단일 시트와 병합된 여러 줄 텍스트를 복원한다', async () => {
+  const example = '{\n  "ok": true\n}'
+  const bytes = await Excel.toBytes([{ name: 'API 문서', data: [
+    [{ text: example, colspan: 4, style: { fontWeight: 'bold' } }],
+  ] }], 'API 문서')
+  const result = XLSX.read(bytes, { type: 'array' })
+  assert.deepEqual(result.SheetNames, ['API 문서'])
+  const sheet = result.Sheets['API 문서']
+  assert.equal(sheet.A1.v, example)
+  assert.equal(XLSX.utils.encode_range(sheet['!merges'][0]), 'A1:D1')
+})
+
 async function generate(data) {
   const original = XLSX.writeFile
   let workbook
