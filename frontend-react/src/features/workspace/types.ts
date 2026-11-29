@@ -40,6 +40,8 @@ export type SampleRequest = {
   pathParams: RequestField[]
   queryParams: RequestField[]
   headers: RequestField[]
+  apiVariables?: RequestField[]
+  presetVariables?: RequestField[]
   body: string
   bodyFormat?: RequestBodyFormat
   textBody?: string

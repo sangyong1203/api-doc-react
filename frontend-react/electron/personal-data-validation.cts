@@ -138,11 +138,24 @@ function fields(value: unknown, kind: 'path' | 'query' | 'headers' | 'body' | 'm
   return result
 }
 
+function validateVariables(input: unknown) {
+  const names = new Set<string>(), ids = new Set<string>()
+  for (const value of array(input)) {
+    const variable = object(value, ['id', 'name', 'enabled', 'value'])
+    uuid(variable.id); text(variable.name); text(variable.value)
+    requireData(typeof variable.enabled === 'boolean' && variable.name.trim() === variable.name
+      && /^[^{}]+$/.test(variable.name) && !names.has(variable.name) && !ids.has(variable.id))
+    names.add(variable.name)
+    ids.add(variable.id)
+  }
+}
+
 function common(value: unknown, strict: boolean, ids = new Set<string>()): CommonSpec {
   const data = object(value, ['method', 'url', 'request', 'response', 'documentation'])
   choice(data.method, ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']); text(data.url)
   if (strict) { requireData(data.url.trim().length > 0) }
-  const request = object(data.request, ['path', 'query', 'headers', 'body'])
+  const request = object(data.request, ['path', 'query', 'headers', 'body', 'variables'], ['path', 'query', 'headers', 'body'])
+  if (Object.hasOwn(request, 'variables')) { validateVariables(request.variables) }
   const body = object(request.body, ['format', 'json', 'multipart', 'urlencoded'], ['format', 'json', 'multipart'])
   choice(body.format, ['none', 'json', 'text', 'urlencoded', 'multipart'])
   const requestSpec: RequestSpec = {
@@ -183,7 +196,8 @@ function literal(value: unknown, field: Field, strict: boolean, query: boolean):
 
 /** 값 맵은 이전 snapshot에서도 단독 조회할 수 있습니다. 저장 시 현재 request로 참조와 파일 행을 검사합니다. */
 function values(value: unknown, request: RequestSpec | undefined, strict: boolean): void {
-  const data = object(value, ['path', 'query', 'headers', 'body', 'multipart', 'text', 'urlencoded'], ['path', 'query', 'headers', 'body', 'multipart'])
+  const data = object(value, ['path', 'query', 'headers', 'body', 'multipart', 'text', 'urlencoded', 'variables'], ['path', 'query', 'headers', 'body', 'multipart'])
+  if (Object.hasOwn(data, 'variables')) { validateVariables(data.variables) }
   if (Object.hasOwn(data, 'text')) { text(data.text) }
   for (const key of ['path', 'query', 'headers', 'multipart', 'urlencoded'] as const) {
     const cells = map(key === 'urlencoded' && data[key] === undefined ? {} : data[key])

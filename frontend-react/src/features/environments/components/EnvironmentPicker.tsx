@@ -11,9 +11,9 @@ const INITIAL_ENVIRONMENTS: Environment[] = [
   { id: 'dev', name: 'Development', variables: [] },
 ]
 
-type Props = { initialEnvironments?: Environment[]; handle?: string; onSave?: (environments: Environment[]) => Promise<string | null>; busy?: boolean; pending?: boolean }
+type Props = { initialEnvironments?: Environment[]; handle?: string; onSave?: (environments: Environment[]) => Promise<string | null>; busy?: boolean; pending?: boolean; onEnvironmentChange?: (environment: Environment | undefined) => void }
 
-export function EnvironmentPicker({ initialEnvironments = INITIAL_ENVIRONMENTS, handle, onSave, busy, pending }: Props) {
+export function EnvironmentPicker({ initialEnvironments = INITIAL_ENVIRONMENTS, handle, onSave, busy, pending, onEnvironmentChange }: Props) {
   const [editableEnvironments, setEnvironments] = useState(initialEnvironments)
   const [selectedId, setSelectedId] = useState<string | null>(initialEnvironments[0]?.id ?? null)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -23,6 +23,9 @@ export function EnvironmentPicker({ initialEnvironments = INITIAL_ENVIRONMENTS, 
   const environments = handle ? initialEnvironments : editableEnvironments
   const selected = environments.find((environment) => environment.id === selectedId) ?? environments[0]
   useAppCloseProtection(false, selecting)
+  useEffect(() => {
+    if (!handle || selectionReady) { onEnvironmentChange?.(selected) }
+  }, [handle, onEnvironmentChange, selected, selectionReady])
 
   useEffect(() => {
     const personal = window.apidocDesktop?.personal

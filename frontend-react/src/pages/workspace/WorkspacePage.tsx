@@ -13,7 +13,8 @@ import { Tabs, TabsContent } from '@/components/ui/tabs'
 import { CollectionSidebar } from '@/features/collections/components/CollectionSidebar'
 import { CollectionEditDialog } from '@/features/collections/components/CollectionEditDialog'
 import type { CollectionDeleteTarget, CollectionDialogTarget, CollectionFormValues } from '@/features/collections/types'
-import { getRequestBody, createRequestUrl, importBody, serializeQuery, validateRequest, withDefaultBodyView } from '@/features/api-editor/requestSchema'
+import { importBody, validateRequest, withDefaultBodyView } from '@/features/api-editor/requestSchema'
+import { prepareRequest } from '@/features/api-editor/requestVariables'
 import { RequestEditor } from '@/features/api-editor/components/RequestEditor'
 import { RequestToolbar } from '@/features/api-editor/components/RequestToolbar'
 import { PayloadPicker } from '@/features/payload-presets/components/PayloadPicker'
@@ -153,6 +154,7 @@ type WorkspaceSessionProps = {
 
 function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, onOpen, native, busy, folderError, onSnapshot }: WorkspaceSessionProps) {
   const loaded = workspace.loaded
+  const [activeEnvironment, setActiveEnvironment] = useState<Environment>()
   const initialRequests = loaded?.requests ?? (workspace.id === INITIAL_WORKSPACE.id ? SAMPLE_REQUESTS : [])
   const [documentOpen, setDocumentOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -633,17 +635,15 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
     if (!activeTab || loaded || timers.current.has(activeTab.request.id)) {
       return
     }
-    const { request } = activeTab
-    const sendBody = request.method !== 'GET' && request.method !== 'HEAD'
-    const error = validateRequest(sendBody ? request : { ...request, bodyFormat: 'none' })
-    if (error) { setRequestError({ id: request.id, message: error }); return }
+    const prepared = prepareRequest(activeTab.request, activeEnvironment?.variables)
+    if (!prepared.request) { setRequestError({ id: activeTab.request.id, message: prepared.error }); return }
+    const { request, query } = prepared
     setRequestError(null)
     // 실행 이후 편집과 독립적으로 당시 본문·파라미터·헤더를 유지합니다.
-    const query = serializeQuery(request.queryParams, request.schema?.fields)
     const requestSnapshot = {
-      requestUrl: createRequestUrl(request.url, query.queryString),
-      bodyFormat: sendBody ? request.bodyFormat ?? 'json' : 'none' as const,
-      body: sendBody ? getRequestBody(request) : '',
+      requestUrl: prepared.url,
+      bodyFormat: request.bodyFormat,
+      body: prepared.body,
       pathParams: copyActiveFields(request.pathParams),
       queryParams: query.fields,
       queryString: query.queryString,
@@ -825,6 +825,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
         <WorkspacePicker workspace={workspace} workspaces={workspaces} onSelect={onSelect} onCreate={onCreate} onOpen={onOpen} native={native} busy={busy} />
         <Badge className="workspace-storage-badge" variant="secondary">{loaded ? '폴더 연결' : '샘플 · 메모리'}</Badge>
         <EnvironmentPicker initialEnvironments={loaded?.environments} handle={loaded?.connection.handle}
+          onEnvironmentChange={setActiveEnvironment}
           onSave={loaded ? saveEnvironments : undefined} busy={busy || saving || applyingFiles || treePending || Boolean(pendingSaveId)} pending={treePending} />
       </header>
       <Separator />
@@ -876,6 +877,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
               {requestError?.id === activeTab.request.id && <p className={`request-validation-error px-6 pb-2 text-sm ${requestError.kind === 'success' ? 'text-muted-foreground' : 'text-error'}`} role={requestError.kind === 'success' ? 'status' : 'alert'}>{requestError.message}</p>}
               <div className="request-response-layout">
                 <RequestEditor
+                  environment={activeEnvironment}
                   documentationEditor={<ApiDocumentationEditor request={activeTab.request}
                     onChange={(request) => { setRequestError(null); updateTab(request.id, (tab) => ({ ...tab, request })) }} />}
                   payloadPicker={<PayloadPicker readOnly={Boolean(loaded)} presets={presetsByApi[activeTab.request.id] ?? []} selectedId={activeTab.selectedPresetId}

@@ -335,6 +335,20 @@
         "multipart"
       ]
     },
+    "variableList": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": { "$ref": "#/definitions/uuid" },
+          "name": { "type": "string", "minLength": 1 },
+          "enabled": { "type": "boolean" },
+          "value": { "type": "string" }
+        },
+        "required": ["id", "name", "enabled", "value"]
+      }
+    },
     "request": {
       "type": "object",
       "additionalProperties": false,
@@ -359,6 +373,9 @@
         },
         "body": {
           "$ref": "#/definitions/body"
+        },
+        "variables": {
+          "$ref": "#/definitions/variableList"
         }
       },
       "required": [
@@ -433,6 +450,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "variables": {
+          "$ref": "#/definitions/variableList"
+        },
         "path": {
           "type": "object",
           "propertyNames": {

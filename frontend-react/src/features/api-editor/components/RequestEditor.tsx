@@ -12,12 +12,15 @@ import { Separator } from '@/components/ui/separator'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import type { BodyField, ErrorResponseExample, FieldSpec, RequestField, SampleRequest } from '@/features/workspace/types'
+import type { Environment } from '@/features/environments/types'
+import { RequestVariablesEditor } from './RequestVariablesEditor'
 
 
 type RequestEditorProps = {
   payloadPicker: ReactNode
   documentationEditor: ReactNode
   request: SampleRequest
+  environment?: Environment
   onChange: (request: SampleRequest) => void
 }
 
@@ -169,7 +172,7 @@ function ErrorResponseCard({ response, index, onChange, onDelete }: ErrorRespons
   )
 }
 
-export function RequestEditor({ request, onChange, payloadPicker, documentationEditor }: RequestEditorProps) {
+export function RequestEditor({ request, onChange, payloadPicker, documentationEditor, environment }: RequestEditorProps) {
   const [section, setSection] = useState('query')
   const [responseSection, setResponseSection] = useState('success')
   const responseFields: BodyField[] = request.responseFields ?? [{ id: 'response-root', parentId: null, name: '$', type: 'object', required: false, description: '' }]
@@ -259,6 +262,7 @@ export function RequestEditor({ request, onChange, payloadPicker, documentationE
     { value: 'headers', label: 'Headers', hasData: request.headers.some((field) => field.enabled && field.name.trim()) },
     { value: 'response', label: 'Response', hasData: Boolean(request.responseFields?.length) || request.errorResponses.length > 0 },
     { value: 'documentation', label: 'Docs', hasData: Boolean(request.documentation && Object.values(request.documentation).some((value) => value.trim())) },
+    { value: 'variables', label: '변수', hasData: Boolean(request.apiVariables?.length || request.presetVariables?.length) },
   ]
   function changeSpec(id: string, spec: FieldSpec) {
     const typeChanged = (request.schema?.fields[id]?.type ?? DEFAULT_SPEC.type) !== spec.type
@@ -359,6 +363,9 @@ export function RequestEditor({ request, onChange, payloadPicker, documentationE
             </TabsContent>
             <TabsContent className="request-section-content" value="documentation">
               {documentationEditor}
+            </TabsContent>
+            <TabsContent className="request-section-content overflow-auto" value="variables">
+              <RequestVariablesEditor request={request} environment={environment} onChange={onChange} />
             </TabsContent>
           </Tabs>
         </CardContent>

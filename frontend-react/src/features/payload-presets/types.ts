@@ -6,6 +6,7 @@ export type PayloadValues = {
   queryParams: FieldValue[]
   headers: FieldValue[]
   body: string
+  presetVariables?: RequestField[]
   textBody?: string
   urlencodedFields?: FieldValue[]
   multipartFields?: FieldValue[]
@@ -20,7 +21,7 @@ export type PayloadPreset = { id: string; name: string; description: string; val
 export function copyPayload(request: PayloadValues): PayloadValues {
   const fields = (rows: FieldValue[]) => rows.map(({ id, enabled, value }) => ({ id, enabled, value }))
   const copied = structuredClone({ pathParams: fields(request.pathParams), queryParams: fields(request.queryParams), headers: fields(request.headers), body: request.body, bodyView: request.bodyView, bodyValues: request.bodyValues, bodyEnabled: request.bodyEnabled, multipartFields: fields(request.multipartFields ?? []),
-    textBody: request.textBody, urlencodedFields: request.urlencodedFields && fields(request.urlencodedFields) })
+    textBody: request.textBody, urlencodedFields: request.urlencodedFields && fields(request.urlencodedFields), presetVariables: request.presetVariables })
   return { ...copied, multipartFiles: { ...request.multipartFiles } }
 }
 
@@ -30,5 +31,6 @@ export function applyPayload(request: SampleRequest, values: PayloadValues): Sam
     return { ...row, value: input?.value ?? '', enabled: input?.enabled ?? true }
   })
   return { ...request, pathParams: merge(request.pathParams, values.pathParams), queryParams: merge(request.queryParams, values.queryParams), headers: merge(request.headers, values.headers), body: values.body, bodyView: values.bodyView, bodyValues: structuredClone(values.bodyValues), bodyEnabled: structuredClone(values.bodyEnabled), multipartFields: merge(request.multipartFields ?? [], values.multipartFields ?? []), multipartFiles: { ...values.multipartFiles },
-    textBody: values.textBody, urlencodedFields: request.urlencodedFields && merge(request.urlencodedFields, values.urlencodedFields ?? []) }
+    textBody: values.textBody, urlencodedFields: request.urlencodedFields && merge(request.urlencodedFields, values.urlencodedFields ?? []),
+    presetVariables: structuredClone(values.presetVariables) }
 }

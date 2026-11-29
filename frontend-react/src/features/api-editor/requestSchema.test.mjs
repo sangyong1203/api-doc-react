@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { prepareRequest } from './requestVariables.ts'
 import { File } from 'node:buffer'
 import assert from 'node:assert/strict'
 import { getRequestBody, addBodyField, arrayPlaceholder, changeBodyFieldType, hasChildFields, createMultipartForm, describeMultipart, withDefaultBodyView, createRequestUrl, serializeQuery, queryFieldError, validateRequest, validateMultipart, fieldValueError, importBody, parseFieldValue, serializeBody, validateStructure } from './requestSchema.ts'
@@ -280,4 +281,25 @@ test('URL 인코딩 폼은 활성 중복 키의 순서와 문자열을 보존하
   const edited = { ...request, textBody: 'current', urlencodedFields: request.urlencodedFields.map(field => ({ ...field, value: 'current' })) }
   assert.deepEqual(applyPayload(edited, previous).urlencodedFields, request.urlencodedFields)
   assert.equal(applyPayload(edited, previous).textBody, request.textBody)
+})
+test('변수 치환은 세트 → API → 환경을 적용하고 템플릿 원문을 유지한다', () => {
+  const variable = (name, value, enabled = true) => ({ name, value, enabled })
+  const field = (id, value, enabled = true) => ({ id, ...variable(id, value, enabled) })
+  const request = { method: 'POST', url: '{{baseUrl}}/items/{id}', bodyFormat: 'json', bodyView: 'fields',
+    body: '', pathParams: [field('id', '{{item}}')], queryParams: [field('q', '{{tag}}'), field('ignored', '{{missing}}', false)],
+    headers: [field('X-Site', '{{site}}')], errorResponses: [],
+    apiVariables: [variable('site', 'api'), variable('item', 'a/b')],
+    presetVariables: [variable('site', '', true), variable('tag', 'disabled', false)],
+    schema: { fields: {}, body: [{ id: 'root', name: '$', parentId: null, type: 'number', required: true }] },
+    bodyValues: { root: '{{count}}' } }
+  const environment = [variable('baseUrl', 'https://example.invalid'), variable('tag', '환경 +'), variable('site', 'environment'), variable('count', '42')]
+  const result = prepareRequest(request, environment)
+  assert.equal(result.url, 'https://example.invalid/items/a%2Fb?q=%ED%99%98%EA%B2%BD%20%2B')
+  assert.equal(result.request.headers[0].value, '')
+  assert.equal(result.body, '42')
+  assert.equal(request.headers[0].value, '{{site}}')
+  assert.match(prepareRequest(request, environment.filter(variable => variable.name !== 'tag')).error, /Query q: tag 변수 누락/)
+  assert.match(prepareRequest(request, [...environment, variable('count', 'bad')]).error, /number/)
+  assert.match(prepareRequest(request, [...environment, { ...variable('tag', ''), secret: true }]).error, /비밀값 미설정/)
+  assert.equal(prepareRequest({ ...request, method: 'HEAD' }, environment.filter(variable => variable.name !== 'count')).body, '')
 })
