@@ -10,6 +10,7 @@ import { WorkspaceWriter } from './workspace-writer.cjs'
 import { isHash } from './workspace-write-journal.cjs'
 import { stableJson } from './workspace-write-files.cjs'
 import { executeHttp } from './http-execution.cjs'
+import { responseFilename, writeResponseFile } from './http-response-file.cjs'
 
 export type WorkspaceOwner = { windowId: number; frame: object }
 type RecoveryChoice = 'complete' | 'rollback' | 'cancel'
@@ -42,11 +43,21 @@ export class WorkspaceService {
   private readonly selecting = new Set<number>()
   private readonly writes = new Set<Promise<unknown>>()
   private readonly runningHttp = new Set<number>()
+  private readonly savingResponses = new Set<number>()
+  private readonly binaryResponses = new Map<string, { handle: string; bytes: Buffer; filename: string }>()
   private readonly results = new Map<string, CommittedWorkspace>()
   constructor(private readonly database: PersonalDatabase, private readonly selectFolder: (owner: WorkspaceOwner) => Promise<string | null>, private readonly isCurrent: (owner: WorkspaceOwner) => boolean,
     private readonly writer?: WorkspaceWriter, private readonly chooseRecovery?: (owner: WorkspaceOwner, name: string) => Promise<RecoveryChoice>) {}
   releaseOwner(windowId: number): void {
-    for (const [handle, item] of this.connections) { if (item.owner.windowId === windowId) { this.connections.delete(handle) } }
+    for (const [handle, item] of this.connections) {
+      if (item.owner.windowId === windowId) { this.releaseConnection(handle) }
+    }
+  }
+  private releaseConnection(handle: string): void {
+    this.connections.delete(handle)
+    for (const [id, response] of this.binaryResponses) {
+      if (response.handle === handle) { this.binaryResponses.delete(id) }
+    }
   }
   private assertOwner(owner: WorkspaceOwner): void { if (!this.isCurrent(owner)) { throw new WorkspaceError('WORKSPACE_NOT_OPEN') } }
   private connection(owner: WorkspaceOwner, handle: unknown): Connection {
@@ -154,10 +165,36 @@ export class WorkspaceService {
       const snapshot = await this.snapshot(owner, { handle: data.handle })
       this.connection(owner, data.handle)
       if (!snapshot.apis.some(api => api.id === data.apiId)) { throw new WorkspaceError('WORKSPACE_NOT_FOUND', '현재 작업 폴더에서 실행할 API를 찾을 수 없습니다.') }
-      const result = await executeHttp({ method: data.method, url: data.url, headers: data.headers, body: data.body })
-      this.connection(owner, data.handle)
+      let binary: { bytes: Buffer; filename: string } | undefined
+      const result = await executeHttp({ method: data.method, url: data.url, headers: data.headers, body: data.body }, (bytes, disposition) => {
+        binary = { bytes, filename: responseFilename(disposition) }
+      })
+      const { connection } = this.connection(owner, data.handle)
+      if (binary) {
+        const downloadId = randomUUID()
+        this.binaryResponses.set(downloadId, { ...binary, handle: connection.handle })
+        // 여러 탭의 바이너리 응답을 지원하되 원본 바이트는 최대 64 MiB까지 유지합니다.
+        if (this.binaryResponses.size > 8) { this.binaryResponses.delete(this.binaryResponses.keys().next().value!) }
+        return { ...result, downloadId }
+      }
       return result
     } finally { this.runningHttp.delete(owner.windowId) }
+  }
+  async saveHttpResponse(owner: WorkspaceOwner, input: unknown, selectPath: (filename: string) => Promise<string | null>, confirmOverwrite: () => Promise<boolean>) {
+    const { handle, downloadId } = object(input, ['handle', 'downloadId'])
+    uuid(downloadId)
+    const { connection } = this.connection(owner, handle)
+    const response = this.binaryResponses.get(downloadId)
+    if (!response || response.handle !== connection.handle) {
+      throw new WorkspaceError('NOT_FOUND', '저장할 응답이 만료됐습니다. API를 다시 실행해 주세요.')
+    }
+    if (this.savingResponses.has(owner.windowId)) { throw new WorkspaceError('BUSY', '이미 응답 파일 저장이 진행 중입니다.') }
+    this.savingResponses.add(owner.windowId)
+    try {
+      const target = await selectPath(response.filename)
+      if (!target) { return 'cancelled' as const }
+      return await writeResponseFile(target, response.bytes, confirmOverwrite, () => { this.connection(owner, handle) })
+    } finally { this.savingResponses.delete(owner.windowId) }
   }
   async history(owner: WorkspaceOwner, input: unknown) {
     const data = object(input, ['handle', 'apiId', 'beforeId', 'limit'])
@@ -366,7 +403,7 @@ export class WorkspaceService {
   release(owner: WorkspaceOwner, input: unknown): null {
     const data = object(input, ['handle'])
     const item = this.connection(owner, data.handle)
-    this.connections.delete(item.connection.handle)
+    this.releaseConnection(item.connection.handle)
     return null
   }
 }

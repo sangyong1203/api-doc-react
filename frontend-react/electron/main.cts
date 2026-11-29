@@ -80,6 +80,34 @@ function registerWorkspaceIpc() {
     const owner = { windowId: event.sender.id, frame: event.senderFrame! }
     return workspaceResult(request, trusted, async payload => (await getWorkspaceService()).executeHttp(owner, payload))
   })
+  ipcMain.handle('http:save-response', (event, request: unknown) => {
+    const window = mainWindow
+    const trusted = !closeInProgress && isTrustedIpcSender(event, window?.webContents ?? null, devUrl)
+    const owner = { windowId: event.sender.id, frame: event.senderFrame! }
+    return workspaceResult(request, trusted, async payload => {
+      const service = await getWorkspaceService()
+      return service.saveHttpResponse(owner, payload, async filename => {
+        if (!window || window.isDestroyed()) { throw new WorkspaceError('WORKSPACE_NOT_OPEN') }
+        const result = await dialog.showSaveDialog(window, {
+          title: '응답 파일 저장',
+          defaultPath: path.join(app.getPath('downloads'), filename),
+        })
+        return result.canceled ? null : result.filePath ?? null
+      }, async () => {
+        if (!window || window.isDestroyed()) { return false }
+        const result = await dialog.showMessageBox(window, {
+          type: 'warning',
+          title: '파일 덮어쓰기',
+          message: '선택한 위치에 같은 이름의 파일이 있습니다. 덮어쓰시겠습니까?',
+          buttons: ['덮어쓰기', '취소'],
+          defaultId: 1,
+          cancelId: 1,
+          noLink: true,
+        })
+        return result.response === 0
+      })
+    })
+  })
 }
 
 function getDevUrl(): string | null {

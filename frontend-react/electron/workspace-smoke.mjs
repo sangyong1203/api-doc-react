@@ -636,7 +636,10 @@ try {
       return
     }
     if (request.url === '/response-binary') {
-      response.writeHead(200, { 'content-type': 'application/octet-stream' }).end(Buffer.of(0, 255))
+      response.writeHead(200, {
+        'content-type': 'application/octet-stream',
+        'content-disposition': "attachment; filename*=UTF-8''%ED%95%9C%EA%B8%80.bin",
+      }).end(Buffer.of(0, 255))
       return
     }
     response.writeHead(422, { 'content-type': 'text/plain; charset=utf-8', 'x-test-response': 'local' }).end('로컬 서버 원본 응답\n')
@@ -659,6 +662,34 @@ try {
     await click(`${visible} .request-send`)
     await wait(`Boolean(document.querySelector('${visible} .response-binary-notice'))`)
     assert.match(await renderer.evaluate(`document.querySelector('${visible} .response-metrics').textContent`), /본문 2 B/)
+    const responseFile = path.join(root, 'download.bin')
+    await main.evaluate(`(()=>{
+      const {dialog}=process.mainModule.require('electron')
+      workspaceSmoke.responseSave={originalSave:dialog.showSaveDialog,originalConfirm:dialog.showMessageBox,selections:[null,${JSON.stringify(responseFile)},${JSON.stringify(responseFile)},${JSON.stringify(responseFile)}],confirmations:[1,0]}
+      const save=workspaceSmoke.responseSave
+      dialog.showSaveDialog=async(_window,options)=>{save.defaultPath=options.defaultPath;const filePath=save.selections.shift();return {canceled:!filePath,filePath}}
+      dialog.showMessageBox=async()=>({response:save.confirmations.shift()})
+      return true
+    })()`)
+    try {
+      async function saveResponseAndWait(message) {
+        await click(`${visible} .response-save-button`)
+        await wait(`document.querySelector('${visible} .response-save-feedback')?.textContent === ${JSON.stringify(message)}`)
+      }
+      await saveResponseAndWait('저장을 취소했습니다.')
+      await assert.rejects(readFile(responseFile), { code: 'ENOENT' })
+      assert.equal(path.basename(await main.evaluate('workspaceSmoke.responseSave.defaultPath')), '한글.bin')
+      await saveResponseAndWait('응답 파일을 저장했습니다.')
+      assert.deepEqual(await readFile(responseFile), Buffer.of(0, 255))
+      await writeFile(responseFile, '기존 파일')
+      await saveResponseAndWait('저장을 취소했습니다.')
+      assert.equal(await readFile(responseFile, 'utf8'), '기존 파일')
+      await saveResponseAndWait('응답 파일을 저장했습니다.')
+      assert.deepEqual(await readFile(responseFile), Buffer.of(0, 255))
+    } finally {
+      await main.evaluate(`(()=>{const {dialog}=process.mainModule.require('electron');dialog.showSaveDialog=workspaceSmoke.responseSave.originalSave;dialog.showMessageBox=workspaceSmoke.responseSave.originalConfirm;return true})()`)
+    }
+    console.log('Response file UI passed: suggested filename, cancelled save, original bytes, cancelled and approved overwrite.')
     assert.equal(JSON.parse(await readFile(variableFile, 'utf8')).url, '{{baseUrl}}/{{route}}')
     await input(`${visible} .url-input`, '{{baseUrl}}/{{route}}')
     console.log('HTTP UI passed: unsaved URL, selected preset, live authentication and original 422 response.')

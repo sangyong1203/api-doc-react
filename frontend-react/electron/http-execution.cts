@@ -44,7 +44,7 @@ async function serializeMultipart(raw: unknown) {
 }
 
 /** 전달된 편집 복사본으로 HTTP(S) 요청 한 건을 보냅니다. 원문 오류·주소·인증값을 기록하지 않습니다. */
-export async function executeHttp(input: unknown): Promise<HttpResponse> {
+export async function executeHttp(input: unknown, receiveBinary?: (bytes: Buffer, disposition: string | undefined) => void): Promise<HttpResponse> {
   const data = object(input, ['method', 'url', 'headers', 'body'])
   text(data.method); text(data.url)
   if (!METHODS.includes(data.method) || data.url.length > 32768 || !Array.isArray(data.headers) || data.headers.length > 100) {
@@ -145,6 +145,9 @@ export async function executeHttp(input: unknown): Promise<HttpResponse> {
                 } catch { /* 잘못된 JSON은 원문 텍스트로 표시합니다. */ }
               }
             }
+          }
+          if (bodyKind === 'binary' && receiveBinary) {
+            receiveBinary(Buffer.concat(chunks), response.headers['content-disposition'])
           }
           resolve({ status, statusText: response.statusMessage ?? '', headers: lines.join('\n'), body, bodyKind, contentType,
             sizeBytes, durationMs, sent: { bodyBytes: bytes?.length ?? 0, generatedContentType } })

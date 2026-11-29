@@ -40,7 +40,10 @@ export type ExecuteHttp = {
 export const HTTP_RESPONSE_LIMIT_MIB = 8
 export type HttpResponse = { status: number; statusText: string; headers: string; body: string;
   bodyKind: 'json' | 'text' | 'binary'; contentType: string | null; durationMs: number; sizeBytes: number;
+  downloadId?: EntityId;
   sent: { bodyBytes: number; generatedContentType: string | null } }
+export type SaveHttpResponse = { handle: WorkspaceHandle; downloadId: EntityId }
+export type HttpSaveStatus = 'saved' | 'cancelled'
 export type DesktopResult<T> =
   | { requestId: EntityId; ok: true; data: T }
   | { requestId: EntityId; ok: false; error: DesktopError }

@@ -953,7 +953,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
                   request={activeTab.request}
                   onChange={(request) => { setRequestError(null); updateTab(request.id, (tab) => ({ ...tab, request })) }}
                 />
-                <ResponseViewer execution={activeTab.execution} requestSnapshot={activeTab.requestSnapshot} live={Boolean(loaded)} />
+                <ResponseViewer execution={activeTab.execution} requestSnapshot={activeTab.requestSnapshot} live={Boolean(loaded)} workspaceHandle={loaded?.connection.handle} />
               </div>
               {documentOpen && <ApiDocumentationDialog request={activeTab.request}
                 onClose={() => setDocumentOpen(false)} /> }

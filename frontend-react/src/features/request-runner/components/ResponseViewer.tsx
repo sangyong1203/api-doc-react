@@ -1,8 +1,9 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { ArrowDownToLine, CircleAlert, LoaderCircle } from 'lucide-react'
 import { HTTP_RESPONSE_LIMIT_MIB } from '@/types/desktopData'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { Separator } from '@/components/ui/separator'
@@ -14,6 +15,7 @@ type ResponseViewerProps = {
   execution: ExecutionState
   requestSnapshot: RequestSnapshot | null
   live?: boolean
+  workspaceHandle?: string
 }
 
 function formatFields(fields: RequestSnapshot['headers']): string {
@@ -53,7 +55,38 @@ function formatJsonBody(body: string): string {
   return maxDepth > 32 ? body : formatted
 }
 
-function ResponseBody({ response }: { response: ResponseData }) {
+function SaveResponseButton({ handle, downloadId }: { handle: string; downloadId: string }) {
+  const [saving, setSaving] = useState(false)
+  const [feedback, setFeedback] = useState<{ text: string; error?: boolean } | null>(null)
+
+  async function save() {
+    setSaving(true)
+    setFeedback(null)
+    try {
+      const result = await window.apidocDesktop?.http.saveResponse({ requestId: crypto.randomUUID(), payload: { handle, downloadId } })
+      if (!result?.ok) {
+        setFeedback({ text: result?.error.message ?? '응답 파일 저장 기능에 연결할 수 없습니다.', error: true })
+      } else {
+        setFeedback({ text: result.data === 'saved' ? '응답 파일을 저장했습니다.' : '저장을 취소했습니다.' })
+      }
+    } catch {
+      setFeedback({ text: '응답 파일 저장 결과를 확인할 수 없습니다.', error: true })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="response-save-actions mt-2 flex flex-wrap items-center gap-2">
+      <Button className="response-save-button" size="sm" variant="outline" disabled={saving} onClick={() => void save()}>
+        <ArrowDownToLine aria-hidden="true" />{saving ? '저장 중' : '파일 저장'}
+      </Button>
+      {feedback && <span className="response-save-feedback text-xs" role={feedback.error ? 'alert' : 'status'}>{feedback.text}</span>}
+    </div>
+  )
+}
+
+function ResponseBody({ response, workspaceHandle }: { response: ResponseData; workspaceHandle?: string }) {
   const displayedBody = useMemo(() => response.bodyKind === 'json' ? formatJsonBody(response.body) : response.body,
     [response.body, response.bodyKind])
   const bodyLabel = response.sizeBytes === 0 ? '본문 없음'
@@ -67,11 +100,12 @@ function ResponseBody({ response }: { response: ResponseData }) {
       {response.bodyKind === 'binary'
         ? <p className="response-binary-notice request-snapshot-notice">바이너리, 압축 또는 UTF-8로 읽을 수 없는 본문은 미리보기를 제공하지 않습니다.</p>
         : <pre className="response-code"><code>{displayedBody || '(본문 없음)'}</code></pre>}
+      {response.downloadId && workspaceHandle && <SaveResponseButton key={response.downloadId} handle={workspaceHandle} downloadId={response.downloadId} />}
     </section>
   )
 }
 
-export function ResponseViewer({ execution, requestSnapshot, live }: ResponseViewerProps) {
+export function ResponseViewer({ execution, requestSnapshot, live, workspaceHandle }: ResponseViewerProps) {
   const responseMetrics = execution.status === 'complete' ? (
     <div className="response-metrics">
       <Badge variant={execution.response.status >= 400 ? 'error' : 'success'}>
@@ -142,7 +176,7 @@ export function ResponseViewer({ execution, requestSnapshot, live }: ResponseVie
             <TabsContent className="response-view-content" value="response" aria-busy={execution.status === 'running'}>
               {responseMetrics}
               {execution.status === 'complete' ? (
-                <ResponseBody response={execution.response} />
+                <ResponseBody response={execution.response} workspaceHandle={workspaceHandle} />
               ) : execution.status === 'error' ? (
                 <Alert className="response-error" variant="error">
                   <CircleAlert aria-hidden="true" />
