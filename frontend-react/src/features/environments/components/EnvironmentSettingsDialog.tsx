@@ -6,14 +6,14 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import type { RequestField } from '@/features/workspace/types'
-import type { Environment } from '../types'
+import type { Environment, EnvironmentSecretEdit } from '../types'
 import { useAppCloseProtection } from '@/hooks/useAppCloseProtection'
 
 type EnvironmentSettingsDialogProps = {
   environments: Environment[]
   selectedId: string | null
-  onSave: (environments: Environment[]) => Promise<string | null>
+  onSave: (environments: Environment[], edits: EnvironmentSecretEdit[]) => Promise<string | null>
+  hasSecret?: (environmentId: string, reference: string) => boolean
   onClose: () => void
   shared?: boolean
   pending?: boolean
@@ -21,7 +21,7 @@ type EnvironmentSettingsDialogProps = {
 
 type PendingAction = { kind: 'delete'; id: string } | { kind: 'close' }
 
-export function EnvironmentSettingsDialog({ environments, selectedId, onSave, onClose, shared, pending }: EnvironmentSettingsDialogProps) {
+export function EnvironmentSettingsDialog({ environments, selectedId, onSave, onClose, shared, pending, hasSecret }: EnvironmentSettingsDialogProps) {
   const [drafts, setDrafts] = useState(environments)
   const [editingId, setEditingId] = useState<string | null>(selectedId ?? environments[0]?.id ?? null)
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
@@ -29,7 +29,9 @@ export function EnvironmentSettingsDialog({ environments, selectedId, onSave, on
   const [saving, setSaving] = useState(false)
   const errorId = useId()
   const active = drafts.find((environment) => environment.id === editingId)
-  const dirty = JSON.stringify(drafts) !== JSON.stringify(environments)
+  // 실제값은 공유 환경 초안과 다른 상태에 두고 기존 값을 입력창에 다시 넣지 않습니다.
+  const [secretEdits, setSecretEdits] = useState<ReadonlyMap<string, EnvironmentSecretEdit>>(() => new Map())
+  const dirty = secretEdits.size > 0 || JSON.stringify(drafts) !== JSON.stringify(environments)
   useAppCloseProtection(dirty, saving)
   const deleteTarget = pendingAction?.kind === 'delete' ? drafts.find((environment) => environment.id === pendingAction.id) : undefined
 
@@ -43,9 +45,13 @@ export function EnvironmentSettingsDialog({ environments, selectedId, onSave, on
     setError(null)
   }
 
-  function updateVariable(variableId: string, patch: Partial<RequestField>) {
+  function updateVariable(variableId: string, patch: Partial<Environment['variables'][number]>) {
     if (!active) { return }
     updateEnvironment({ variables: active.variables.map((variable) => variable.id === variableId ? { ...variable, ...patch } : variable) })
+  }
+
+  function editSecret(environmentId: string, reference: string, value: string | null) {
+    setSecretEdits(current => new Map(current).set(`${environmentId}:${reference}`, { environmentId, reference, value }))
   }
 
   function addEnvironment() {
@@ -86,7 +92,7 @@ export function EnvironmentSettingsDialog({ environments, selectedId, onSave, on
     }
     setSaving(true)
     try {
-      setError(await onSave(drafts.map((environment) => ({ ...environment, name: environment.name.trim(), variables: environment.variables.map((variable) => ({ ...variable, name: variable.name.trim() })) }))))
+      setError(await onSave(drafts.map((environment) => ({ ...environment, name: environment.name.trim(), variables: environment.variables.map((variable) => ({ ...variable, name: variable.name.trim() })) })), [...secretEdits.values()]))
     } catch { setError('환경 설정을 저장할 수 없습니다. 현재 편집을 유지했습니다.') }
     finally { setSaving(false) }
   }
@@ -105,7 +111,7 @@ export function EnvironmentSettingsDialog({ environments, selectedId, onSave, on
     <Dialog open onOpenChange={(open) => { if (!open) { closeSettings() } }}>
       <DialogContent className="environment-settings-dialog flex h-[660px] max-w-3xl flex-col overflow-hidden" aria-describedby={undefined}>
         <DialogTitle>환경 설정</DialogTitle>
-        {shared && <p className="environment-share-note text-xs text-muted-foreground">이름과 변수 값은 작업 폴더에 공유됩니다. 비밀번호나 토큰 같은 비밀값을 입력하지 마세요.</p>}
+        {shared && <p className="environment-share-note text-xs text-muted-foreground">일반 변수 값은 작업 폴더에 공유됩니다. 비밀 변수의 실제값은 이 창의 작업 공간 세션에서만 유지됩니다.</p>}
         <fieldset disabled={saving || pending} className="environment-settings-layout grid min-h-0 min-w-0 flex-1 gap-6 overflow-y-auto [scrollbar-gutter:stable] sm:grid-cols-[160px_minmax(0,1fr)]">
           <aside className="environment-settings-sidebar flex min-h-0 min-w-0 flex-col gap-2" aria-label="편집할 환경">
             <div className="environment-list-heading flex h-6 shrink-0 items-start justify-between gap-2 pr-4">
@@ -139,18 +145,29 @@ export function EnvironmentSettingsDialog({ environments, selectedId, onSave, on
                 <div className="environment-variables-board h-[400px] overflow-auto rounded-lg border border-border px-2 [scrollbar-gutter:stable]">
                   <Table className="environment-variables-table table-fixed">
                     <TableHeader><TableRow>
-                      <TableHead className="w-9"><span className="sr-only">사용</span></TableHead><TableHead className="pl-[15px] pr-1">키</TableHead><TableHead className="pl-[15px] pr-1">값</TableHead><TableHead className="w-9"><span className="sr-only">삭제</span></TableHead>
+                      <TableHead className="w-9"><span className="sr-only">사용</span></TableHead><TableHead className="pl-[15px] pr-1">키</TableHead>{shared && <TableHead className="w-14">비밀</TableHead>}<TableHead className="pl-[15px] pr-1">값</TableHead><TableHead className="w-9"><span className="sr-only">삭제</span></TableHead>
                     </TableRow></TableHeader>
                     <TableBody>
-                      {active.variables.map((variable, index) => (
+                      {active.variables.map((variable, index) => {
+                        const reference = variable.secretRef
+                        const staged = reference ? secretEdits.get(`${active.id}:${reference}`) : undefined
+                        const configured = reference && (staged ? staged.value !== null : hasSecret?.(active.id, reference))
+                        return (
                         <TableRow key={variable.id}>
                           <TableCell className="px-1"><Checkbox checked={variable.enabled} aria-label={`환경 변수 ${index + 1}행 사용`} onCheckedChange={(checked) => updateVariable(variable.id, { enabled: checked === true })} /></TableCell>
                           <TableCell className="px-1"><Input className="environment-variable-key" placeholder="baseUrl" aria-label={`환경 변수 ${index + 1}행 키`} value={variable.name} onChange={(event) => updateVariable(variable.id, { name: event.target.value })} /></TableCell>
-                          <TableCell className="px-1"><Input className="environment-variable-value" placeholder={variable.secret ? '비밀 참조' : '값'} aria-label={`환경 변수 ${index + 1}행 값`} value={variable.value} disabled={variable.secret} onChange={(event) => updateVariable(variable.id, { value: event.target.value })} /></TableCell>
+                          {shared && <TableCell className="px-1"><Checkbox className="environment-variable-secret" aria-label={`환경 변수 ${index + 1}행 비밀`} checked={Boolean(reference)} disabled={Boolean(reference || variable.value)} onCheckedChange={checked => {
+                            if (checked) { updateVariable(variable.id, { secret: true, secretRef: crypto.randomUUID(), value: '' }) }
+                          }} /></TableCell>}
+                          <TableCell className="px-1">{reference ? <div className="environment-secret-control flex items-center gap-1">
+                            <Input className="environment-secret-value" type="password" autoComplete="off" placeholder={configured ? '설정됨 · 변경하려면 입력' : '미설정'} aria-label={`환경 변수 ${index + 1}행 비밀값`} value={staged?.value ?? ''} onChange={event => editSecret(active.id, reference, event.target.value || null)} />
+                            {configured && <Button className="environment-secret-clear" variant="ghost" size="sm" onClick={() => editSecret(active.id, reference, null)}>지우기</Button>}
+                          </div> : <Input className="environment-variable-value" placeholder="값" aria-label={`환경 변수 ${index + 1}행 값`} value={variable.value} onChange={(event) => updateVariable(variable.id, { value: event.target.value })} />}</TableCell>
                           <TableCell className="px-1"><Button className="environment-variable-delete text-muted-foreground/60 hover:text-muted-foreground" variant="ghost" size="icon-xs" aria-label={`환경 변수 ${index + 1}행 삭제`} onClick={() => updateEnvironment({ variables: active.variables.filter((item) => item.id !== variable.id) })}><Trash2 aria-hidden="true" /></Button></TableCell>
                         </TableRow>
-                      ))}
-                      {active.variables.length === 0 && <TableRow><TableCell colSpan={4} className="py-6 text-center text-muted-foreground">등록된 변수가 없습니다.</TableCell></TableRow>}
+                        )
+                      })}
+                      {active.variables.length === 0 && <TableRow><TableCell colSpan={shared ? 5 : 4} className="py-6 text-center text-muted-foreground">등록된 변수가 없습니다.</TableCell></TableRow>}
                     </TableBody>
                   </Table>
                 </div>

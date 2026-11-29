@@ -2,7 +2,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { Environment } from '@/features/environments/types'
 import type { RequestAuth, SampleRequest } from '@/features/workspace/types'
-import { prepareRequest } from '../requestVariables'
+import { prepareRequest, type SecretLookup } from '../requestVariables'
 
 const authOptions = {
   none: { label: '없음', defaults: { kind: 'none' } },
@@ -11,14 +11,15 @@ const authOptions = {
   apiKey: { label: 'API Key', defaults: { kind: 'apiKey', name: '', value: '', location: 'header' } },
 } satisfies Record<RequestAuth['kind'], { label: string; defaults: RequestAuth }>
 
-export function RequestAuthEditor({ request, environment, onChange }: {
+export function RequestAuthEditor({ request, environment, lookupSecret, onChange }: {
   request: SampleRequest
   environment?: Environment
+  lookupSecret?: SecretLookup
   onChange: (request: SampleRequest) => void
 }) {
   const auth = request.auth ?? authOptions.none.defaults
   const update = (auth: RequestAuth) => onChange({ ...request, auth })
-  const prepared = auth.kind === 'none' ? null : prepareRequest(request, environment?.variables)
+  const prepared = auth.kind === 'none' ? null : prepareRequest(request, environment?.variables, lookupSecret)
 
   function field(label: string, value: string, placeholder: string, onInput: (value: string) => void) {
     return <label className="request-auth-field grid gap-1.5 text-sm">

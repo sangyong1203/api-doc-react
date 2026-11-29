@@ -4,14 +4,15 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import type { Environment } from '@/features/environments/types'
 import type { RequestField, SampleRequest } from '@/features/workspace/types'
-import { prepareRequest } from '../requestVariables'
+import { prepareRequest, type SecretLookup } from '../requestVariables'
 
-export function RequestVariablesEditor({ request, environment, onChange }: {
+export function RequestVariablesEditor({ request, environment, lookupSecret, onChange }: {
   request: SampleRequest
   environment?: Environment
+  lookupSecret?: SecretLookup
   onChange: (request: SampleRequest) => void
 }) {
-  const prepared = prepareRequest(request, environment?.variables)
+  const prepared = prepareRequest(request, environment?.variables, lookupSecret)
   return <div className="request-variables-editor grid gap-4">
     <p className="request-variable-priority text-xs text-muted-foreground">입력 세트 → API → 환경({environment?.name ?? '없음'}). 여기 입력한 값은 공유 파일에 저장되므로 비밀값은 입력하지 마세요.</p>
     {([['apiVariables', 'API'], ['presetVariables', '입력 세트']] as const).map(([key, label]) => {
@@ -33,7 +34,7 @@ export function RequestVariablesEditor({ request, environment, onChange }: {
     {!prepared.request ? <p className="request-variable-error text-sm text-error" role="status">{prepared.error}</p>
       : <details className="request-variable-preview">
         <summary>치환 결과</summary>
-        <pre className="request-variable-output whitespace-pre-wrap break-all text-xs">{prepared.preview.url}{prepared.preview.headers.filter(row => row.enabled).map(row => `\n${row.name}: ${row.value}`).join('')}{prepared.body ? `\n\n${prepared.body}` : ''}</pre>
+        <pre className="request-variable-output whitespace-pre-wrap break-all text-xs">{prepared.preview.url}{prepared.preview.headers.filter(row => row.enabled).map(row => `\n${row.name}: ${row.value}`).join('')}{prepared.preview.body ? `\n\n${prepared.preview.body}` : ''}</pre>
       </details>}
   </div>
 }

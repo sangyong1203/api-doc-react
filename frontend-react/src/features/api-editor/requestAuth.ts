@@ -23,7 +23,7 @@ export function buildRequestAuth(request: SampleRequest, variables: ReadonlyMap<
     const key = referenceName.exec(reference)?.[1].trim()
     if (!key) { throw new Error(`Auth: ${label}에 {{변수명}}을 지정하세요.`) }
     const variable = variables.get(key)
-    if (!variable || variable.secret || !variable.value.trim()) { throw new Error(`Auth: ${label}에 지정한 변수의 값이 설정되지 않았습니다.`) }
+    if (!variable || !variable.value.trim()) { throw new Error(`Auth: ${label}에 지정한 변수의 값이 설정되지 않았습니다.`) }
     return variable.value
   }
   let value: string

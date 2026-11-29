@@ -322,3 +322,19 @@ test('인증 참조를 요청에 적용하고 미리보기에는 자동 생성�
   assert.match(prepareRequest({ ...request, auth: { kind: 'bearer', token: '{{missing}}' } }, vars).error, /설정되지 않았습니다/)
   assert.equal(prepareRequest({ ...request, auth: { kind: 'none' } }, vars).request.headers.length, 0)
 })
+test('세션 비밀값은 구성된 요청에만 들어가고 URL·Path·Query·Header·본문 미리보기에서 가려진다', () => {
+  const secret = 'sample-secret-token'
+  const field = name => ({ id: name, name, enabled: true, value: '{{token}}' })
+  const request = { method: 'POST', url: 'https://example.invalid/{{token}}/{id}', bodyFormat: 'text', textBody: '{{token}}',
+    pathParams: [field('id')], queryParams: [field('q')], headers: [field('X-Token')], errorResponses: [], body: '',
+    auth: { kind: 'bearer', token: '{{token}}' } }
+  const environment = [{ name: 'token', enabled: true, secret: true, secretRef: 'ref', value: '' }]
+  assert.match(prepareRequest(request, environment).error, /비밀값 미설정/)
+  const prepared = prepareRequest(request, environment, ref => ref === 'ref' ? secret : undefined)
+  assert.equal(prepared.request.headers[1].value, `Bearer ${secret}`)
+  assert.equal(prepared.body, secret)
+  assert.ok(prepared.url.includes(secret))
+  assert.ok(!JSON.stringify(prepared.preview).includes(secret))
+  assert.equal(environment[0].value, '')
+  assert.equal(request.textBody, '{{token}}')
+})

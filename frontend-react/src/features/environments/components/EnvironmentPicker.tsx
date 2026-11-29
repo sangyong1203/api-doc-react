@@ -3,7 +3,7 @@ import { Check, ChevronDown, Settings2 } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { Button } from '@/components/ui/button'
 import { EnvironmentSettingsDialog } from './EnvironmentSettingsDialog'
-import type { Environment } from '../types'
+import type { Environment, EnvironmentSecretEdit } from '../types'
 import { useAppCloseProtection } from '@/hooks/useAppCloseProtection'
 
 const INITIAL_ENVIRONMENTS: Environment[] = [
@@ -11,9 +11,9 @@ const INITIAL_ENVIRONMENTS: Environment[] = [
   { id: 'dev', name: 'Development', variables: [] },
 ]
 
-type Props = { initialEnvironments?: Environment[]; handle?: string; onSave?: (environments: Environment[]) => Promise<string | null>; busy?: boolean; pending?: boolean; onEnvironmentChange?: (environment: Environment | undefined) => void }
+type Props = { initialEnvironments?: Environment[]; handle?: string; onSave?: (environments: Environment[], edits: EnvironmentSecretEdit[]) => Promise<string | null>; busy?: boolean; pending?: boolean; onEnvironmentChange?: (environment: Environment | undefined) => void; hasSecret?: (environmentId: string, reference: string) => boolean }
 
-export function EnvironmentPicker({ initialEnvironments = INITIAL_ENVIRONMENTS, handle, onSave, busy, pending, onEnvironmentChange }: Props) {
+export function EnvironmentPicker({ initialEnvironments = INITIAL_ENVIRONMENTS, handle, onSave, busy, pending, onEnvironmentChange, hasSecret }: Props) {
   const [editableEnvironments, setEnvironments] = useState(initialEnvironments)
   const [selectedId, setSelectedId] = useState<string | null>(initialEnvironments[0]?.id ?? null)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -81,8 +81,8 @@ export function EnvironmentPicker({ initialEnvironments = INITIAL_ENVIRONMENTS, 
       </DropdownMenu.Root>
       {selectionError && <span className="environment-selection-error text-xs text-error" role="alert">{selectionError}</span>}
       {settingsOpen && (
-        <EnvironmentSettingsDialog environments={environments} selectedId={selected?.id ?? null} shared={Boolean(handle)} pending={pending} onClose={() => setSettingsOpen(false)} onSave={async (next) => {
-          const error = onSave ? await onSave(next) : null
+        <EnvironmentSettingsDialog environments={environments} selectedId={selected?.id ?? null} shared={Boolean(handle)} pending={pending} hasSecret={hasSecret} onClose={() => setSettingsOpen(false)} onSave={async (next, edits) => {
+          const error = onSave ? await onSave(next, edits) : null
           if (error) { return error }
           if (!handle) { setEnvironments(next) }
           setSettingsOpen(false)

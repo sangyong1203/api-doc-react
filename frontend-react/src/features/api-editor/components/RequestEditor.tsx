@@ -15,6 +15,7 @@ import type { BodyField, ErrorResponseExample, FieldSpec, RequestField, SampleRe
 import type { Environment } from '@/features/environments/types'
 import { RequestVariablesEditor } from './RequestVariablesEditor'
 import { RequestAuthEditor } from './RequestAuthEditor'
+import type { SecretLookup } from '../requestVariables'
 
 
 type RequestEditorProps = {
@@ -22,6 +23,7 @@ type RequestEditorProps = {
   documentationEditor: ReactNode
   request: SampleRequest
   environment?: Environment
+  lookupSecret?: SecretLookup
   onChange: (request: SampleRequest) => void
 }
 
@@ -173,7 +175,7 @@ function ErrorResponseCard({ response, index, onChange, onDelete }: ErrorRespons
   )
 }
 
-export function RequestEditor({ request, onChange, payloadPicker, documentationEditor, environment }: RequestEditorProps) {
+export function RequestEditor({ request, onChange, payloadPicker, documentationEditor, environment, lookupSecret }: RequestEditorProps) {
   const [section, setSection] = useState('query')
   const [responseSection, setResponseSection] = useState('success')
   const responseFields: BodyField[] = request.responseFields ?? [{ id: 'response-root', parentId: null, name: '$', type: 'object', required: false, description: '' }]
@@ -367,10 +369,10 @@ export function RequestEditor({ request, onChange, payloadPicker, documentationE
               {documentationEditor}
             </TabsContent>
             <TabsContent className="request-section-content overflow-auto" value="variables">
-              <RequestVariablesEditor request={request} environment={environment} onChange={onChange} />
+              <RequestVariablesEditor request={request} environment={environment} lookupSecret={lookupSecret} onChange={onChange} />
             </TabsContent>
             <TabsContent className="request-section-content overflow-auto" value="auth">
-              <RequestAuthEditor request={request} environment={environment} onChange={onChange} />
+              <RequestAuthEditor request={request} environment={environment} lookupSecret={lookupSecret} onChange={onChange} />
             </TabsContent>
           </Tabs>
         </CardContent>

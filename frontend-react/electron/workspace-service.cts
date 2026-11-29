@@ -260,7 +260,8 @@ export class WorkspaceService {
           const existing = snapshot.environments.find(item => item.id === change.id)
           const refs = new Map<string, string>((existing ? JSON.parse(existing.json).variables : []).map((item: { id: string; secretRef?: string }) => [item.id, item.secretRef]))
           for (const variable of JSON.parse(change.json).variables) {
-            if (variable.secretRef !== refs.get(variable.id)) { throw new WorkspaceError('INVALID_REQUEST') }
+            const previous = refs.get(variable.id)
+            if (previous !== undefined && variable.secretRef !== previous) { throw new WorkspaceError('INVALID_REQUEST') }
           }
         } catch { throw new WorkspaceError('INVALID_REQUEST', '비밀 참조 또는 환경 변수 형식을 확인해 주세요.') }
       }

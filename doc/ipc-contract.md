@@ -67,8 +67,8 @@ type DesktopResult<T> =
 - 기존 API 저장은 API 한 개의 put과 `selectedPresetId`를 받는다. 선택 세트의 소유 관계를 검사하고 API 이름·위치·기본 세트·세트 목록을 유지한다. 다른 세트의 값은 삭제된 필드 ID 정리 외에는 수정하지 못한다.
 - 컬렉션·폴더 트리 저장은 `selectedPresetId` 없이 manifest put을 먼저 받고, 삭제된 상위 항목에 포함된 API만 delete로 함께 받는다. 작업 공간 이름과 환경 목록은 보존하고, 남은 API의 직속 부모는 유지한다. 폴더 이동 시 폴더에 속한 API도 함께 이동한다. 트리 변경은 개인 저장 이력을 기록하지 않는다.
 - 개별 API 관리는 `apiManagement: { apiId, sourceId? }`와 manifest put 및 대상 API 한 개의 put/delete를 받는다. 기존 API의 기본 정보·위치만 변경할 수 있다. 생성 시 빈 명세와 기본 입력 세트를 검증하고, 복제 시 같은 snapshot의 원본 API와 데이터가 일치하는지 확인한다. 변경 대상 이외의 트리와 파일은 유지한다. 기존 API 편집의 `selectedPresetId`와 함께 사용할 수 없다.
-- 공유 환경 관리는 `environmentManagement: true`와 manifest put 및 환경 문서 put/delete를 받는다. manifest의 환경 ID 목록만 변경할 수 있다. 기존 변수의 비밀 참조를 실제값으로 바꾸거나 새 참조를 등록할 수 없다.
-- Renderer는 공통 명세·선택 세트 값을 허용 필드로 새로 구성한다. Main이 최종 공유 문서 묶음·모든 세트 값·원본 비밀 참조를 재검증한다. 일반 입력은 공유 값이며 기존 `secretRef` 필드의 실제값 입력을 저장하지 않는다. File·selectionId·로컬 경로·JSON 원문 보기 상태는 저장 DTO에 포함하지 않는다. 비밀 참조 생성/실제값 관리 UI는 후속 범위다.
+- 공유 환경 관리는 `environmentManagement: true`와 manifest put 및 환경 문서 put/delete를 받는다. manifest의 환경 ID 목록만 변경할 수 있다. 새 비밀 참조를 등록할 수 있으며 기존 참조는 유지한다. 비밀값 실제 문자열은 이 IPC에 포함하지 않는다.
+- Renderer는 공통 명세·선택 세트 값을 허용 필드로 새로 구성한다. Main이 최종 공유 문서 묶음·모든 세트 값·원본 비밀 참조를 재검증한다. 일반 입력은 공유 값이다. 비밀값 실제값, File·selectionId·로컬 경로·JSON 원문 보기 상태는 저장 DTO에 포함하지 않는다.
 - 저장 버튼은 요청 중 중복 저장을 막고, 성공 시 실제 제출한 복사본까지만 저장 기준을 갱신한다. 추가 편집·실패·충돌은 현재 입력을 유지한다. 저장 timeout은 30초이며 결과 불명확 시 같은 버튼은 `commitStatus`만 조회한다. 쓰기를 자동 재전송하지 않는다.
 
 - `put`에는 문서 kind·UUID·원문 JSON·기대 hash를 포함한다. 신규 생성만 `expectedHash: null`로 파일 부재를 요구한다. `delete`는 API·환경에만 허용하고 기대 hash를 필수로 받는다. manifest 삭제는 허용하지 않는다.

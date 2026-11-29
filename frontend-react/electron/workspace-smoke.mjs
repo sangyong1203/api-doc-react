@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -500,7 +500,7 @@ try {
   const localFile = path.join(folder, 'environments', `${localId}.json`)
   const beforeEnvironment = await readFile(localFile, 'utf8')
   await openEnvironmentSettings()
-  assert.equal(await renderer.evaluate("document.querySelector('.environment-variable-value:disabled')?.placeholder"), '비밀 참조')
+  assert.equal(await renderer.evaluate("document.querySelector('.environment-secret-value')?.placeholder"), '미설정')
   await click('.environment-add')
   await input('.environment-name-input', '검증 Dev')
   await click('.environment-variable-add')
@@ -567,6 +567,55 @@ try {
   await wait(`document.querySelector('${authTrigger}')?.textContent === 'Bearer Token'`)
   assert.equal(await renderer.evaluate(`document.querySelector('${visible} [aria-label="토큰 변수"]').value`), '{{route}}')
   console.log('Request Auth UI passed: configuration saved and reopened, generated credential masked.')
+  const secretFixture = `fixture-secret-${randomUUID()}`
+  await openEnvironmentSettings()
+  await click('.environment-variable-add')
+  await input('[aria-label="환경 변수 2행 키"]', 'privateToken')
+  await click('[aria-label="환경 변수 2행 비밀"]')
+  const secretInput = '[aria-label="환경 변수 2행 비밀값"]'
+  assert.equal(await renderer.evaluate(`document.querySelector(${JSON.stringify(secretInput)}).type`), 'password')
+  await input(secretInput, secretFixture)
+  await saveEnvironmentSettings()
+  const secretTemplate = JSON.parse(await readFile(devFile, 'utf8')).variables.find(row => row.name === 'privateToken')
+  assert.ok(secretTemplate.secretRef)
+  assert.equal(Object.hasOwn(secretTemplate, 'value'), false)
+  await input(`${visible} [aria-label="토큰 변수"]`, '{{privateToken}}')
+  await click(sectionButton('variables'))
+  await wait(`document.querySelector('${variablePreview}')?.textContent.includes('Authorization: [인증값 숨김]')`)
+  assert.ok(!(await renderer.evaluate(`document.querySelector('${variablePreview}').textContent`)).includes(secretFixture))
+  await click(`${visible} .request-save`)
+  await wait(`document.querySelector('${visible} .request-validation-error')?.textContent === '저장했습니다.'`)
+  for (const file of [devFile, variableFile, path.join(process.env.APIDOC_TEST_USER_DATA_DIR, 'personal.sqlite')]) {
+    assert.ok(!(await readFile(file)).includes(secretFixture))
+  }
+  const logDirectory = path.join(process.env.APIDOC_TEST_USER_DATA_DIR, 'workspace-writes')
+  for (const file of await readdir(logDirectory)) {
+    assert.ok(!(await readFile(path.join(logDirectory, file))).includes(secretFixture))
+  }
+  const wal = await readFile(path.join(process.env.APIDOC_TEST_USER_DATA_DIR, 'personal.sqlite-wal')).catch(error => {
+    if (error.code !== 'ENOENT') { throw error }
+    return null
+  })
+  assert.ok(!wal?.includes(secretFixture))
+  await openEnvironmentSettings()
+  assert.equal(await renderer.evaluate(`document.querySelector(${JSON.stringify(secretInput)}).value`), '')
+  assert.match(await renderer.evaluate(`document.querySelector(${JSON.stringify(secretInput)}).placeholder`), /설정됨/)
+  const bytesBeforeClear = await readFile(devFile, 'utf8')
+  await click('.environment-secret-clear')
+  await saveEnvironmentSettings()
+  assert.equal(await readFile(devFile, 'utf8'), bytesBeforeClear)
+  await wait(`document.querySelector('${variableError}')?.textContent.includes('값이 설정되지 않았습니다')`)
+  await openEnvironmentSettings()
+  await input(secretInput, secretFixture)
+  await saveEnvironmentSettings()
+  await wait(`document.querySelector('${variablePreview}')?.textContent.includes('인증값 숨김')`)
+  await renderer.send('Page.reload')
+  await wait(`document.querySelector('${visible} .workspace-storage-badge')?.textContent === '샘플 · 메모리'`)
+  await openFolder(folder)
+  await wait(`document.querySelector('${visible} .environment-selected-name')?.textContent === '검증 Dev'`)
+  await click(sectionButton('auth'))
+  await wait(`document.querySelector('${visible} .request-auth-error')?.textContent.includes('값이 설정되지 않았습니다')`)
+  console.log('Secret UI passed: session injection, masking, clearing, reload reset, no persisted literal.')
   await openEnvironmentSettings()
   await input('.environment-name-input', '검증 Dev 변경')
   await writeFile(localFile, `${beforeEnvironment}\n`)

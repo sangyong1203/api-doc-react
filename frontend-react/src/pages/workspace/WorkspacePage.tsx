@@ -23,7 +23,7 @@ import { ResponseViewer } from '@/features/request-runner/components/ResponseVie
 import { WorkspaceTabs } from '@/features/workspace/components/WorkspaceTabs'
 import { WorkspacePicker } from '@/features/workspace/components/WorkspacePicker'
 import { EnvironmentPicker } from '@/features/environments/components/EnvironmentPicker'
-import type { Environment } from '@/features/environments/types'
+import type { Environment, EnvironmentSecretEdit } from '@/features/environments/types'
 import { createSampleResponse, SAMPLE_COLLECTIONS, SAMPLE_FOLDERS, SAMPLE_REQUESTS } from '@/features/workspace/fixtures/sampleWorkspace'
 import type { RequestField, SampleRequest, Workspace, WorkspaceTab } from '@/features/workspace/types'
 import '@/styles/workspace.css'
@@ -155,6 +155,8 @@ type WorkspaceSessionProps = {
 function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, onOpen, native, busy, folderError, onSnapshot }: WorkspaceSessionProps) {
   const loaded = workspace.loaded
   const [activeEnvironment, setActiveEnvironment] = useState<Environment>()
+  const [environmentSecrets, setEnvironmentSecrets] = useState<ReadonlyMap<string, string>>(() => new Map())
+  const lookupSecret = (reference: string) => activeEnvironment && environmentSecrets.get(`${activeEnvironment.id}:${reference}`)
   const initialRequests = loaded?.requests ?? (workspace.id === INITIAL_WORKSPACE.id ? SAMPLE_REQUESTS : [])
   const [documentOpen, setDocumentOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -281,6 +283,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
       const remaining = new Set(updated.map(tab => tab.request.id))
       snapshotRef.current = result.data
       onSnapshot(result.data, next)
+      retainEnvironmentSecrets(next.environments)
       setCollections(next.collections)
       setFolders(next.folders)
       setRequests(next.requests)
@@ -407,10 +410,29 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
     }
   }
 
-  function saveEnvironments(environments: Environment[]): Promise<string | null> {
-    if (treeSave.current?.environmentManagement && treePending) { return persistTree() }
+  function retainEnvironmentSecrets(environments: Environment[], edits: EnvironmentSecretEdit[] = []) {
+    const references = new Set(environments.flatMap(environment => environment.variables
+      .filter(variable => variable.secretRef).map(variable => `${environment.id}:${variable.secretRef}`)))
+    setEnvironmentSecrets(current => {
+      const next = new Map([...current].filter(([reference]) => references.has(reference)))
+      for (const edit of edits) {
+        const key = `${edit.environmentId}:${edit.reference}`
+        if (!references.has(key)) { continue }
+        if (edit.value === null) { next.delete(key) }
+        else { next.set(key, edit.value) }
+      }
+      return next
+    })
+  }
+
+  async function saveEnvironments(environments: Environment[], edits: EnvironmentSecretEdit[]): Promise<string | null> {
+    if (treeSave.current?.environmentManagement && treePending) {
+      const error = await persistTree()
+      if (!error) { retainEnvironmentSecrets(environments, edits) }
+      return error
+    }
     const snapshot = snapshotRef.current
-    if (!snapshot) { return Promise.resolve('작업 폴더를 열어 주세요.') }
+    if (!snapshot) { return '작업 폴더를 열어 주세요.' }
     const current = new Map(snapshot.environments.map(item => [item.id, item]))
     const ids = environments.map(environment => environment.id)
     const changes: WorkspaceCommit['changes'] = []
@@ -418,8 +440,8 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
       const document = current.get(environment.id)
       const original = document ? JSON.parse(document.json) as { name: string; variables: Array<{ id: string; name: string; enabled: boolean; value?: string; secretRef?: string }> } : undefined
       const secrets = new Map(original?.variables.map(variable => [variable.id, variable.secretRef]))
-      const variables = environment.variables.map(({ id, name, enabled, value }) => {
-        const secretRef = secrets.get(id)
+      const variables = environment.variables.map(({ id, name, enabled, value, secretRef: proposed }) => {
+        const secretRef = secrets.get(id) ?? proposed
         return { id, name, enabled, ...(secretRef ? { secretRef } : { value }) }
       })
       const json = JSON.stringify({ formatVersion: 1, id: environment.id, name: environment.name, variables })
@@ -437,7 +459,11 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
     for (const document of current.values()) {
       changes.push({ action: 'delete', kind: 'environment', id: document.id, expectedHash: document.hash })
     }
-    return persistTree(undefined, undefined, undefined, { ids, changes })
+    const manifest = JSON.parse(snapshot.workspace.json) as { environmentIds: string[] }
+    const error = changes.length || JSON.stringify(ids) !== JSON.stringify(manifest.environmentIds)
+      ? await persistTree(undefined, undefined, undefined, { ids, changes }) : null
+    if (!error) { retainEnvironmentSecrets(environments, edits) }
+    return error
   }
 
   function submitEntity(values: CollectionFormValues): string | null | Promise<string | null> {
@@ -635,7 +661,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
     if (!activeTab || loaded || timers.current.has(activeTab.request.id)) {
       return
     }
-    const prepared = prepareRequest(activeTab.request, activeEnvironment?.variables)
+    const prepared = prepareRequest(activeTab.request, activeEnvironment?.variables, lookupSecret)
     if (!prepared.request) { setRequestError({ id: activeTab.request.id, message: prepared.error }); return }
     const { request, preview } = prepared
     setRequestError(null)
@@ -643,8 +669,8 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
     const requestSnapshot = {
       requestUrl: preview.url,
       bodyFormat: request.bodyFormat,
-      body: prepared.body,
-      pathParams: copyActiveFields(request.pathParams),
+      body: preview.body,
+      pathParams: copyActiveFields(preview.pathParams),
       queryParams: preview.query.fields,
       queryString: preview.query.queryString,
       headers: copyActiveFields(preview.headers),
@@ -825,6 +851,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
         <WorkspacePicker workspace={workspace} workspaces={workspaces} onSelect={onSelect} onCreate={onCreate} onOpen={onOpen} native={native} busy={busy} />
         <Badge className="workspace-storage-badge" variant="secondary">{loaded ? '폴더 연결' : '샘플 · 메모리'}</Badge>
         <EnvironmentPicker initialEnvironments={loaded?.environments} handle={loaded?.connection.handle}
+          hasSecret={(environmentId, reference) => environmentSecrets.has(`${environmentId}:${reference}`)}
           onEnvironmentChange={setActiveEnvironment}
           onSave={loaded ? saveEnvironments : undefined} busy={busy || saving || applyingFiles || treePending || Boolean(pendingSaveId)} pending={treePending} />
       </header>
@@ -878,6 +905,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
               <div className="request-response-layout">
                 <RequestEditor
                   environment={activeEnvironment}
+                  lookupSecret={lookupSecret}
                   documentationEditor={<ApiDocumentationEditor request={activeTab.request}
                     onChange={(request) => { setRequestError(null); updateTab(request.id, (tab) => ({ ...tab, request })) }} />}
                   payloadPicker={<PayloadPicker readOnly={Boolean(loaded)} presets={presetsByApi[activeTab.request.id] ?? []} selectedId={activeTab.selectedPresetId}
