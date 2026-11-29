@@ -81,6 +81,8 @@ Main이 한 DB Worker를 소유하며 Worker만 연결·SQL·트랜잭션을 처
 
 ### 초안
 
+편집 화면의 재실행 복원 범위는 구조화된 API 명세와 세트 값이다. JSON 원문 편집과 보기 모드는 현재 편집 세션에서 관리한다.
+
 | target | v1 본문 |
 | --- | --- |
 | api | `common: {method, url, request, response, documentation}`. request는 공통 필드 명세·Body 형식/구조, response·documentation은 공유 API의 같은 구조 |
