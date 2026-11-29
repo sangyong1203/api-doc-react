@@ -253,7 +253,8 @@ export class PersonalDataStore {
     return { id: String(row.id), apiId: String(row.api_id), savedAt: String(row.saved_at), presetName: String(row.preset_name), method: String(row.method), url: String(row.url) }
   }
   private pruneHistory(now: string): void {
-    const rows = this.database.prepare('SELECT id, local_folder_id, workspace_id, api_id, saved_at, byte_size FROM api_save_history ORDER BY saved_at, id').all() as RetainedHistory[]
+    // 같은 밀리초에 기록됐으면 UUID 대신 SQLite 삽입 순서로 가장 오래된 행을 정리합니다.
+    const rows = this.database.prepare('SELECT id, local_folder_id, workspace_id, api_id, saved_at, byte_size FROM api_save_history ORDER BY saved_at, rowid').all() as RetainedHistory[]
     const remove = this.database.prepare('DELETE FROM api_save_history WHERE id = ?')
     for (const id of historyIdsToPrune(rows, Date.parse(now), this.lastObserved)) { remove.run(id) }
     this.lastObserved = Math.max(this.lastObserved, Date.parse(now))

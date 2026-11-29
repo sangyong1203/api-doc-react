@@ -214,8 +214,10 @@ test('API별 100건·90일 보관을 적용하되 시계 역행 시 기간 정�
   const value = sample()
   const input = draftInput(scope, value)
   store.execute('saveDraft', input)
-  for (let i = 0; i < 102; i++) { store.execute('recordHistory', historyInput(scope, value)) }
-  assert.equal(database.prepare('SELECT count(*) AS n FROM api_save_history').get().n, 100)
+  const inserted = []
+  for (let i = 0; i < 102; i++) { inserted.push(store.execute('recordHistory', historyInput(scope, value)).id) }
+  const retained = database.prepare('SELECT id FROM api_save_history').all().map(row => row.id)
+  assert.deepEqual(new Set(retained), new Set(inserted.slice(2)))
   setNow('2029-01-01T00:00:00.000Z')
   // 다른 API를 사용해 건수 제한의 영향을 받지 않고 시계 역행 동작을 확인합니다.
   const other = sample()
