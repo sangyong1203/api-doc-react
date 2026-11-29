@@ -52,7 +52,8 @@ type DesktopResult<T> =
 | `http.saveResponse` / `http:save-response` | 작업 폴더 handle·바이너리 응답의 downloadId | 저장 완료(`saved`) 또는 취소(`cancelled`) |
 
 - Main은 신뢰된 주 프레임, 작업 폴더 handle, 현재 API의 소유 관계와 입력 형식을 검증한다. Renderer의 현재 편집 복사본을 사용하며 실행 시 파일을 저장하지 않는다.
-- `http`·`https`만 지원하며 URL 내 계정 정보와 사용자가 지정한 HTTP 프레이밍 헤더는 거부한다. HTTPS 인증서 검증을 켜고 리다이렉트 추적·재시도·자동 쿠키 저장 없이 한 건을 보낸다.
+- `http`·`https`만 지원하며 URL 내 계정 정보와 사용자가 지정한 HTTP 프레이밍 헤더는 거부한다. HTTPS 인증서 검증은 항상 적용하며 검증 실패 시 `HTTP_NETWORK_FAILED`를 반환한다.
+- 요청은 한 건만 전송한다. 리다이렉트와 재시도는 자동 실행하지 않으며 서버가 반환한 3xx 상태와 `Location` 헤더를 표시한다. 사용자가 요청에 넣은 `Cookie`를 전송하고 응답의 `Set-Cookie`를 표시한다. 쿠키 자동 저장·재전송은 지원하지 않는다.
 - 창마다 한 건을 처리한다. 자동 타임아웃은 30초이며 요청과 응답 본문은 각각 최대 8 MiB다. 응답 본문 상한을 초과하면 수신을 중단하고 `HTTP_RESPONSE_TOO_LARGE`를 반환한다. 4xx·5xx도 HTTP 응답으로 표시한다.
 - 경과 시간은 네트워크 요청 시작부터 본문 수신 완료까지다. 크기는 헤더·HTTP 전송 프레이밍을 제외한 수신 본문 바이트로, 압축 응답은 압축된 상태로 센다.
 - 중복 실행은 `BUSY`를 반환한다. 실행 결과에서 사용자 취소는 `HTTP_CANCELLED`, 타임아웃은 `HTTP_TIMEOUT`, 연결·수신 오류는 `HTTP_NETWORK_FAILED`로 반환한다. 취소는 클라이언트의 통신을 중단하며 서버에서 이미 처리한 작업은 그대로 유지된다.

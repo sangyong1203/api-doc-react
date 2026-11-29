@@ -7,6 +7,43 @@ import { Buffer } from 'node:buffer'
 
 const { executeHttp } = createRequire(import.meta.url)('../dist-electron/electron/http-execution.cjs')
 
+test('교차 출처 리다이렉트와 쿠키 자동 재전송을 막는다', async t => {
+  const received = []
+  const destination = createServer((_request, response) => {
+    received.push('destination')
+    response.end()
+  })
+  destination.listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => destination.close(resolve)))
+  await once(destination, 'listening')
+  const location = `http://localhost:${destination.address().port}/target`
+  const source = createServer((request, response) => {
+    received.push({ cookie: request.headers.cookie, authorization: request.headers.authorization })
+    if (request.url === '/redirect') {
+      response.writeHead(302, { Location: location, 'Set-Cookie': 'session=server-only; Path=/' }).end()
+      return
+    }
+    response.end()
+  })
+  source.listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => source.close(resolve)))
+  await once(source, 'listening')
+  const base = `http://127.0.0.1:${source.address().port}`
+  const input = { method: 'GET', body: { format: 'none', text: '' } }
+  const result = await executeHttp({ ...input, url: base + '/redirect', headers: [
+    { name: 'Authorization', value: 'Bearer test-only' },
+    { name: 'Cookie', value: 'manual=1' },
+  ] })
+  assert.equal(result.status, 302)
+  assert.ok(result.headers.includes(`Location: ${location}`))
+  assert.ok(result.headers.includes('Set-Cookie: session=server-only; Path=/'))
+  await executeHttp({ ...input, url: base + '/next', headers: [] })
+  assert.deepEqual(received, [
+    { cookie: 'manual=1', authorization: 'Bearer test-only' },
+    { cookie: undefined, authorization: undefined },
+  ])
+})
+
 test('30초 타임아웃과 연결 단절을 구분한다', async t => {
   const server = createServer((request, response) => {
     if (request.url === '/disconnect') { response.destroy(); return }
