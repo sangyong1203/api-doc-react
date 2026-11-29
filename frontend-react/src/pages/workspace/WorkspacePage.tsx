@@ -196,6 +196,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
   useLayoutEffect(() => { latestTabs.current = tabs }, [tabs])
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   const httpRunning = useRef<{ executionId: string; apiId: string; sent: boolean; cancelled: boolean } | null>(null)
+  const newValues = useRef(new Map<string, SharedApi['presets'][number]['values']>())
   const activeTab = tabs.find((tab) => tab.request.id === activeId)
   const deleteRequests = deleteTarget ? requests.filter((request) => deleteTarget.kind === 'collection'
     ? request.collectionId === deleteTarget.id : deleteTarget.kind === 'folder'
@@ -203,10 +204,18 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
   const deleteRequestIds = new Set(deleteRequests.map((request) => request.id))
   const deleteFolderCount = deleteTarget?.kind === 'collection' ? folders.filter((folder) => folder.collectionId === deleteTarget.id).length : 0
   const affectedTabs = tabs.filter((tab) => deleteRequestIds.has(tab.request.id))
-  const dirtyDeleteCount = affectedTabs.filter((tab) => JSON.stringify(tab.request) !== JSON.stringify(tab.saved)).length
+  function presetDirty(id: string, snapshot = snapshotRef.current) {
+    const doc = snapshot?.apis.find(item => item.id === id)
+    if (!doc) { return false }
+    const original = JSON.parse(doc.json) as SharedApi
+    const metadata = (items: Pick<PayloadPreset, 'id' | 'name' | 'description'>[]) => items.map(({ id, name, description }) => [id, name, description])
+    return defaultPresets[id] !== original.defaultPresetId || JSON.stringify(metadata(presetsByApi[id] ?? [])) !== JSON.stringify(metadata(original.presets))
+  }
+  const isDirty = (tab: WorkspaceTab) => presetDirty(tab.request.id) || JSON.stringify(tab.request) !== JSON.stringify(tab.saved)
+  const dirtyDeleteCount = affectedTabs.filter(isDirty).length
   const runningDeleteCount = affectedTabs.filter((tab) => tab.execution.status === 'running').length
   useAppCloseProtection(
-    tabs.some((tab) => JSON.stringify(tab.request) !== JSON.stringify(tab.saved)),
+    tabs.some(isDirty),
     saving || applyingFiles || tabs.some((tab) => tab.execution.status === 'running'),
   )
 
@@ -268,7 +277,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
           || request.collectionId !== tab.saved.collectionId || request.folderId !== tab.saved.folderId
       }
       const current = latestTabs.current
-      const conflicts = current.filter(tab => changed(tab) && JSON.stringify(tab.request) !== JSON.stringify(tab.saved))
+      const conflicts = current.filter(tab => changed(tab) && isDirty(tab))
       if (conflicts.length) {
         setExternalError(`미저장 편집과 겹치는 API가 있습니다. 변경을 보관하거나 해당 탭에서 편집을 버린 뒤 다시 반영해 주세요. (${conflicts.map(tab => tab.saved.name).join(', ')})`)
         return
@@ -288,14 +297,19 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
       setCollections(next.collections)
       setFolders(next.folders)
       setRequests(next.requests)
-      setPresetsByApi(next.presetsByApi)
-      setDefaultPresets(next.defaultPresets)
+      mergePresetRefresh(next, base)
       setTabs(updated)
       setActiveId(id => id && remaining.has(id) ? id : updated[0]?.request.id ?? null)
       setRequestError(null)
       setExternalChange(null)
     } catch { setExternalError('작업 폴더를 읽지 못했습니다. 현재 편집을 유지한 채 다시 시도해 주세요.') }
     finally { saveBusy.current = false; setApplyingFiles(false) }
+  }
+
+  function mergePresetRefresh(next: FolderWorkspace, base: WorkspaceSnapshot) {
+    const ids = Object.keys(next.presetsByApi).filter(id => presetDirty(id, base))
+    setPresetsByApi({ ...next.presetsByApi, ...Object.fromEntries(ids.map(id => [id, presetsByApi[id]])) })
+    setDefaultPresets({ ...next.defaultPresets, ...Object.fromEntries(ids.map(id => [id, defaultPresets[id]])) })
   }
 
   function updateTab(id: string, update: (tab: WorkspaceTab) => WorkspaceTab) {
@@ -381,8 +395,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
       setCollections(next.collections)
       setFolders(next.folders)
       setRequests(next.requests)
-      setPresetsByApi(next.presetsByApi)
-      setDefaultPresets(next.defaultPresets)
+      mergePresetRefresh(next, snapshot)
       setTabs(current => {
         const updated = current.flatMap(tab => {
           const request = locations.get(tab.request.id)
@@ -595,12 +608,19 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
     if (!target) {
       return
     }
-    const dirty = JSON.stringify(target.request) !== JSON.stringify(target.saved)
+    const dirty = isDirty(target)
     if (!confirmed && (dirty || target.execution.status === 'running')) {
       setConfirmation({ title: `${target.request.name} 탭 닫기`,
         description: <>{dirty && <><span className="tab-close-unsaved-warning text-warning">미저장</span>{' 변경이 사라집니다. '}</>}{target.execution.status === 'running' && '실행 중인 요청을 중단합니다. '}탭을 닫으시겠습니까?</>,
         actionLabel: '탭 닫기', onConfirm: () => closeTab(id, true) })
       return
+    }
+    const snapshot = snapshotRef.current
+    if (loaded && snapshot && presetDirty(id)) {
+      const original = decodeFolderWorkspace(loaded.connection, snapshot)
+      for (const preset of presetsByApi[id] ?? []) { newValues.current.delete(preset.id) }
+      setPresetsByApi(current => ({ ...current, [id]: original.presetsByApi[id] }))
+      setDefaultPresets(current => ({ ...current, [id]: original.defaultPresets[id] }))
     }
     clearTimeout(timers.current.get(id))
     timers.current.delete(id)
@@ -628,15 +648,36 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
       request: withDefaultBodyView(applyPayload(tab.request, values)), saved: withDefaultBodyView(applyPayload(tab.saved, values)) }))
   }
 
-  function addPreset() {
-    if (!activeTab) { return }
+  function addPreset(name: string, description: string, source?: PayloadPreset) {
+    if (!activeTab) { return 'API를 선택하세요.' }
     const presets = presetsByApi[activeTab.request.id] ?? []
-    let suffix = 1
-    while (presets.some((item) => item.name === `입력 세트 ${suffix}`)) { suffix += 1 }
-    const preset = { id: crypto.randomUUID(), name: `입력 세트 ${suffix}`, description: '', values: copyPayload(activeTab.request) }
+    const preset = { id: crypto.randomUUID(), name, description, values: copyPayload(source?.values ?? activeTab.request) }
+    const snapshot = snapshotRef.current
+    let prepared = activeTab.request
+    if (source) { preset.values.multipartFiles = undefined }
+    if (loaded && snapshot) {
+      try {
+        const staged = sharedPresets(snapshot, activeTab.request.id)
+        const origin = staged.presets.find(item => item.id === (source?.id ?? activeTab.selectedPresetId))!
+        if (!source) {
+          prepared = preparePresetRequest(activeTab.request, origin)
+          preset.values = copyPayload(prepared)
+        }
+        const values = source ? origin.values : encodeApiEdit(snapshot, prepared, origin.id, staged).presets.find(item => item.id === origin.id)!.values
+        newValues.current.set(preset.id, structuredClone(values))
+      } catch (error) {
+        return error instanceof Error ? error.message : '입력 세트를 만들 수 없습니다.'
+      }
+    }
     setPresetsByApi((current) => ({ ...current, [activeTab.request.id]: [...presets, preset] }))
-    updateTab(activeTab.request.id, (tab) => ({ ...tab, selectedPresetId: preset.id,
-      saved: applyPayload(tab.saved, preset.values) }))
+    const switchToNew = () => updateTab(activeTab.request.id, tab => ({ ...tab, selectedPresetId: preset.id,
+      request: source ? withDefaultBodyView(applyPayload(tab.request, preset.values)) : prepared,
+      saved: withDefaultBodyView(applyPayload(tab.saved, preset.values)) }))
+    if (source && JSON.stringify(copyPayload(activeTab.request)) !== JSON.stringify(copyPayload(activeTab.saved))) {
+      setConfirmation({ title: '복제한 입력 세트로 전환', description: '현재 입력의 미저장 변경을 버리고 복제한 세트로 전환하시겠습니까?',
+        actionLabel: '전환', onConfirm: switchToNew })
+    } else { switchToNew() }
+    return null
   }
 
   function deletePreset(id: string, confirmed = false) {
@@ -658,6 +699,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
       updateTab(activeTab.request.id, (tab) => ({ ...tab, selectedPresetId: fallback.id,
         request: withDefaultBodyView(applyPayload(tab.request, fallback.values)), saved: withDefaultBodyView(applyPayload(tab.saved, fallback.values)) }))
     }
+    newValues.current.delete(id)
     setPresetsByApi((current) => ({ ...current, [activeTab.request.id]: presets.filter((item) => item.id !== id) }))
     if (defaultPresets[activeTab.request.id] === id) { setDefaultPresets((current) => ({ ...current, [activeTab.request.id]: fallback.id })) }
   }
@@ -766,12 +808,33 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
     }
     snapshotRef.current = response.data; onSnapshot(response.data)
     const submitted = pending.request, selectedId = pending.presetId
+    const persisted = decodeFolderWorkspace(loaded.connection, response.data).presetsByApi[submitted.id]
+    for (const preset of persisted) { newValues.current.delete(preset.id) }
     // 저장 중 추가한 편집은 request에 남기고, 실제로 보낸 복사본까지만 saved로 갱신합니다.
     updateTab(submitted.id, tab => ({ ...tab, saved: submitted }))
-    setPresetsByApi(current => ({ ...current, [submitted.id]: (current[submitted.id] ?? []).map(preset => preset.id === selectedId ? { ...preset, values: copyPayload(submitted) } : preset) }))
+    setPresetsByApi(current => ({ ...current, [submitted.id]: persisted.map(preset => preset.id === selectedId ? { ...preset, values: copyPayload(submitted) } : preset) }))
     setRequests(current => current.map(request => request.id === submitted.id ? applyPayload(submitted, copyPayload(request)) : request))
     setRequestError({ id: submitted.id, kind: 'success', message: result.history === 'recorded' ? '저장했습니다.' : '파일은 저장했습니다. 개인 저장 이력은 확인하지 못했습니다.' })
     folderSave.current = null; setPendingSaveId(null); setSaveUnconfirmed(false)
+  }
+
+  function sharedPresets(snapshot: WorkspaceSnapshot, apiId: string) {
+    const original = JSON.parse(snapshot.apis.find(document => document.id === apiId)!.json) as SharedApi
+    return {
+      defaultPresetId: defaultPresets[apiId] ?? original.defaultPresetId,
+      presets: (presetsByApi[apiId] ?? []).map(({ id, name, description }) => ({
+        id, name, description, values: original.presets.find(preset => preset.id === id)?.values ?? newValues.current.get(id)!,
+      })),
+    }
+  }
+
+  function preparePresetRequest(request: SampleRequest, preset: SharedApi['presets'][number]) {
+    if (request.bodyView !== 'json') { return request }
+    if (Object.values(preset.values.body.fields).some(value => typeof value === 'object')) {
+      throw new Error('비밀 참조가 있는 JSON 본문은 필드 보기에서 저장해 주세요.')
+    }
+    const imported = request.body.trim() ? importBody(request.body, request.schema?.body ?? []) : { fields: [], values: {} }
+    return { ...request, schema: { fields: request.schema?.fields ?? {}, body: imported.fields }, bodyValues: imported.values }
   }
 
   async function saveFolderRequest() {
@@ -782,18 +845,16 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
       const presetId = activeTab.selectedPresetId
       if (!presetId) { return }
       try {
-        let submitted = activeTab.request
-        // 원문은 공유 파일에 그대로 넣지 않고 기존 편집기의 구조 변환을 거쳐 검증합니다.
-        if (submitted.bodyView === 'json') {
-          const original = JSON.parse(snapshot.apis.find(document => document.id === submitted.id)!.json)
-          const values = original.presets.find((preset: { id: string }) => preset.id === presetId)?.values.body.fields ?? {}
-          if (Object.values(values).some(value => typeof value === 'object')) { throw new Error('비밀 참조가 있는 JSON 본문은 필드 보기에서 저장해 주세요.') }
-          const imported = submitted.body.trim() ? importBody(submitted.body, submitted.schema?.body ?? []) : { fields: [], values: {} }
-          submitted = { ...submitted, schema: { fields: submitted.schema?.fields ?? {}, body: imported.fields }, bodyValues: imported.values }
-        }
-        const api = encodeApiEdit(snapshot, submitted, presetId)
+        const staged = sharedPresets(snapshot, activeTab.request.id)
+        const document = snapshot.apis.find(item => item.id === activeTab.request.id)!
+        const management = presetDirty(activeTab.request.id)
+        const onlyPresets = management && JSON.stringify(activeTab.request) === JSON.stringify(activeTab.saved)
+        const submitted = onlyPresets ? activeTab.request : preparePresetRequest(activeTab.request, staged.presets.find(preset => preset.id === presetId)!)
+        // 관리 변경만 저장할 때는 복제한 값과 원본 명세를 직렬화 과정에서 바꾸지 않습니다.
+        const api: SharedApi = onlyPresets ? { ...JSON.parse(document.json) as SharedApi, ...staged } : encodeApiEdit(snapshot, submitted, presetId, staged)
         folderSave.current = { request: submitted, presetId, payload: { handle: loaded.connection.handle, operationId: crypto.randomUUID(), expectedRevision: snapshot.revision, selectedPresetId: presetId,
-          changes: [{ action: 'put', kind: 'api', id: api.id, expectedHash: snapshot.apis.find(document => document.id === api.id)!.hash, json: JSON.stringify(api) }] } }
+          ...(management ? { presetManagement: true as const } : {}),
+          changes: [{ action: 'put', kind: 'api', id: api.id, expectedHash: document.hash, json: JSON.stringify(api) }] } }
         setPendingSaveId(submitted.id)
         updateTab(submitted.id, tab => ({ ...tab, request: submitted }))
       } catch (error) { setRequestError({ id: activeTab.request.id, message: error instanceof Error ? error.message : '저장할 내용을 확인하세요.' }); return }
@@ -922,7 +983,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
         <span>{externalError ?? (externalChange === 'changed' ? '작업 폴더의 파일이 외부에서 변경됐습니다.' : '작업 폴더의 파일을 확인할 수 없습니다. 파일 변경이 끝난 후 다시 시도해 주세요.')}</span>
         <Button variant="outline" size="sm" disabled={applyingFiles || saving || treePending || Boolean(pendingSaveId) || Boolean(editTarget || deleteTarget || confirmation) || tabs.some(tab => tab.execution.status === 'running')} onClick={() => { void applyExternalFiles() }}>파일 변경 반영</Button>
       </div>}
-      {loaded && <p className="workspace-storage-notice px-4 py-2 text-xs text-muted-foreground" role="status">저장은 명세와 선택한 세트의 공유 값을 파일에 반영합니다. 실행은 현재 편집값으로 실제 HTTP 요청을 보냅니다.</p>}
+      {loaded && <p className="workspace-storage-notice px-4 py-2 text-xs text-muted-foreground" role="status">저장은 명세, 입력 세트 관리 변경, 선택한 세트의 공유 값을 파일에 반영합니다. 실행은 현재 편집값으로 실제 HTTP 요청을 보냅니다.</p>}
       <div className="workspace-body">
         <CollectionSidebar readOnly={saving || treePending || applyingFiles} collections={collections} folders={folders} requests={requests} selectedId={activeId ?? undefined} onSelect={openRequest} onEdit={beginEdit}
           onDuplicateApi={loaded ? request => beginEdit({ kind: 'api', collectionId: request.collectionId, folderId: request.folderId, copySource: request }) : undefined}
@@ -953,7 +1014,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
                 request={activeTab.request}
                 collectionName={collections.find((item) => item.id === activeTab.request.collectionId)?.name ?? ''}
                 folderName={folders.find((item) => item.id === activeTab.request.folderId)?.name}
-                dirty={JSON.stringify(activeTab.request) !== JSON.stringify(activeTab.saved)}
+                dirty={isDirty(activeTab)}
                 running={activeTab.execution.status === 'running'}
                 onChange={(request) => { setRequestError(null); updateTab(request.id, (tab) => ({ ...tab, request })) }}
                 onSave={saveRequest}
@@ -970,10 +1031,10 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
                   lookupSecret={lookupSecret}
                   documentationEditor={<ApiDocumentationEditor request={activeTab.request}
                     onChange={(request) => { setRequestError(null); updateTab(request.id, (tab) => ({ ...tab, request })) }} />}
-                  payloadPicker={<PayloadPicker readOnly={Boolean(loaded)} presets={presetsByApi[activeTab.request.id] ?? []} selectedId={activeTab.selectedPresetId}
+                  payloadPicker={<PayloadPicker readOnly={saving || applyingFiles || treePending || Boolean(pendingSaveId)} presets={presetsByApi[activeTab.request.id] ?? []} selectedId={activeTab.selectedPresetId}
                     defaultId={defaultPresets[activeTab.request.id] ?? presetsByApi[activeTab.request.id]?.[0]?.id ?? null} onSelect={selectPreset} onAdd={addPreset} onDelete={deletePreset}
                     onDefault={(id) => setDefaultPresets((current) => ({ ...current, [activeTab.request.id]: id }))}
-                    onRename={(id, name) => setPresetsByApi((current) => ({ ...current, [activeTab.request.id]: (current[activeTab.request.id] ?? []).map((preset) => preset.id === id ? { ...preset, name } : preset) }))} />}
+                    onEdit={(id, name, description) => setPresetsByApi((current) => ({ ...current, [activeTab.request.id]: (current[activeTab.request.id] ?? []).map((preset) => preset.id === id ? { ...preset, name, description } : preset) }))} />}
                   request={activeTab.request}
                   onChange={(request) => { setRequestError(null); updateTab(request.id, (tab) => ({ ...tab, request })) }}
                 />

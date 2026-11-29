@@ -5,7 +5,6 @@ import { validateWorkspaceBundle, WORKSPACE_LIMITS, WorkspaceError } from './wor
 import { cleanupWriteTemporary, contentHash, replaceWorkspaceFile, serializeWorkspaceDocument, stableJson } from './workspace-write-files.cjs'
 import { decodeImage, imageHash, isHash, relativeDocument, temporaryDocument, WorkspaceWriteJournal } from './workspace-write-journal.cjs'
 import type { FileCommitResult, FileOperationStatus, JournalChange, WriteJournal, WriteScope } from './workspace-write-journal.cjs'
-
 export type FileCommit = Omit<WorkspaceCommit, 'handle'>
 type Pending = Extract<WriteJournal, { status: 'pending' }>
 const queues = new Map<string, Promise<unknown>>()
@@ -18,8 +17,9 @@ function safeError(error: unknown): WorkspaceError {
 }
 function validateRequest(input: unknown): FileCommit {
   try {
-    const data = object(input, ['operationId', 'expectedRevision', 'changes', 'selectedPresetId'], ['operationId', 'expectedRevision', 'changes'])
+    const data = object(input, ['operationId', 'expectedRevision', 'changes', 'selectedPresetId', 'presetManagement'], ['operationId', 'expectedRevision', 'changes'])
     uuid(data.operationId)
+    if (data.presetManagement !== undefined && (data.presetManagement !== true || data.selectedPresetId === undefined)) { throw new WorkspaceError('INVALID_REQUEST') }
     if (data.selectedPresetId !== undefined) { uuid(data.selectedPresetId) }
     if (!isHash(data.expectedRevision) || !Array.isArray(data.changes) || !data.changes.length || data.changes.length > WORKSPACE_LIMITS.files) { throw new WorkspaceError('INVALID_REQUEST') }
     const paths = new Set<string>()
@@ -46,7 +46,7 @@ function validateRequest(input: unknown): FileCommit {
       if (Buffer.byteLength(json) > WORKSPACE_LIMITS.fileBytes) { throw new WorkspaceError('PAYLOAD_TOO_LARGE') }
       return { action: 'put' as const, kind, id: change.id, expectedHash: change.expectedHash, json }
     }).sort((a, b) => { const left = relativeDocument(a.kind, a.id), right = relativeDocument(b.kind, b.id); return left < right ? -1 : left > right ? 1 : 0 })
-    return { operationId: data.operationId, expectedRevision: data.expectedRevision, changes, ...(data.selectedPresetId === undefined ? {} : { selectedPresetId: data.selectedPresetId as string }) }
+    return { operationId: data.operationId, expectedRevision: data.expectedRevision, changes, ...(data.presetManagement === true ? { presetManagement: true as const } : {}), ...(data.selectedPresetId === undefined ? {} : { selectedPresetId: data.selectedPresetId as string }) }
   } catch (error) {
     if (error instanceof WorkspaceError) { throw error }
     throw new WorkspaceError('INVALID_REQUEST')

@@ -264,8 +264,9 @@ export class WorkspaceService {
     return task
   }
   private async save(owner: WorkspaceOwner, input: unknown): Promise<CommittedWorkspace> {
-    const data = object(input, ['handle', 'operationId', 'expectedRevision', 'selectedPresetId', 'apiManagement', 'environmentManagement', 'changes'], ['handle', 'operationId', 'expectedRevision', 'changes'])
+    const data = object(input, ['handle', 'operationId', 'expectedRevision', 'selectedPresetId', 'presetManagement', 'apiManagement', 'environmentManagement', 'changes'], ['handle', 'operationId', 'expectedRevision', 'changes'])
     if (data.selectedPresetId !== undefined) { return this.saveApi(owner, input) }
+    if (data.presetManagement !== undefined) { throw new WorkspaceError('INVALID_REQUEST') }
     const item = this.connection(owner, data.handle)
     uuid(data.operationId)
     if (!this.writer || !isHash(data.expectedRevision) || !Array.isArray(data.changes)
@@ -379,7 +380,8 @@ export class WorkspaceService {
     } }
   }
   private async saveApi(owner: WorkspaceOwner, input: unknown): Promise<CommittedWorkspace> {
-    const data = object(input, ['handle', 'operationId', 'expectedRevision', 'selectedPresetId', 'changes'])
+    const data = object(input, ['handle', 'operationId', 'expectedRevision', 'selectedPresetId', 'presetManagement', 'changes'], ['handle', 'operationId', 'expectedRevision', 'selectedPresetId', 'changes'])
+    if (data.presetManagement !== undefined && data.presetManagement !== true) { throw new WorkspaceError('INVALID_REQUEST') }
     uuid(data.operationId); uuid(data.selectedPresetId)
     const item = this.connection(owner, data.handle)
     if (!this.writer || !isHash(data.expectedRevision) || !Array.isArray(data.changes) || data.changes.length !== 1) { throw new WorkspaceError('INVALID_REQUEST') }
@@ -387,6 +389,7 @@ export class WorkspaceService {
     uuid(change.id); text(change.json)
     if (change.action !== 'put' || change.kind !== 'api' || !isHash(change.expectedHash) || Buffer.byteLength(change.json) > 8 * 1024 * 1024) { throw new WorkspaceError('INVALID_REQUEST') }
     const request = { operationId: data.operationId, expectedRevision: data.expectedRevision, selectedPresetId: data.selectedPresetId,
+      ...(data.presetManagement === true ? { presetManagement: true as const } : {}),
       changes: [{ action: 'put', kind: 'api', id: change.id, expectedHash: change.expectedHash, json: change.json }] } satisfies Omit<WorkspaceCommit, 'handle'>
     const scope = { root: item.root, localFolderId: item.connection.localFolderId, workspaceId: item.connection.workspaceId }
     const key = `${scope.localFolderId}:${data.operationId}`
@@ -401,7 +404,7 @@ export class WorkspaceService {
     this.assertOwner(owner)
     if (snapshot.workspace.id !== scope.workspaceId) { throw new WorkspaceError('WORKSPACE_NOT_OPEN') }
     if (snapshot.revision !== data.expectedRevision || snapshot.apis.find(document => document.id === change.id)?.hash !== change.expectedHash) { throw new WorkspaceError('FILE_CONFLICT') }
-    const api = validateApiEdit(snapshot, change.json, change.id, data.selectedPresetId)
+    const api = validateApiEdit(snapshot, change.json, change.id, data.selectedPresetId, data.presetManagement === true)
     const result = await this.writer.commit(scope, request)
     let history: CommittedWorkspace['history'] = 'recorded'
     try {

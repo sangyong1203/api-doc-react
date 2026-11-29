@@ -71,10 +71,10 @@ export function decodeFolderWorkspace(connection: WorkspaceConnection, snapshot:
 }
 
 /** 기존 API의 공통 명세와 선택 세트만 공유 DTO로 구성합니다. 화면 객체 전체를 전송하지 않습니다. */
-export function encodeApiEdit(snapshot: WorkspaceSnapshot, request: SampleRequest, selectedPresetId: string): SharedApi {
+export function encodeApiEdit(snapshot: WorkspaceSnapshot, request: SampleRequest, selectedPresetId: string, staged?: Pick<SharedApi, 'presets' | 'defaultPresetId'>): SharedApi {
   const document = snapshot.apis.find(document => document.id === request.id)
   if (!document) { throw new Error('저장할 API 원본을 찾을 수 없습니다.') }
-  const api = JSON.parse(document.json) as SharedApi
+  const api = { ...JSON.parse(document.json) as SharedApi, ...staged }
   const selected = api.presets.find(preset => preset.id === selectedPresetId)
   if (!selected) { throw new Error('저장할 입력 세트를 선택하세요.') }
   const spec = (row: RequestField, query = false, path = false) => {

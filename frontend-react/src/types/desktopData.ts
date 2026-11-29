@@ -118,6 +118,7 @@ export type WorkspaceCommit = {
   expectedRevision: ContentHash
   /** 기존 API 저장에는 필수이며 컬렉션·폴더 트리 저장에서는 생략합니다. */
   selectedPresetId?: EntityId
+  presetManagement?: true
   apiManagement?: { apiId: EntityId; sourceId?: EntityId }
   environmentManagement?: true
   changes: Array<PutDocument | DeleteDocument>

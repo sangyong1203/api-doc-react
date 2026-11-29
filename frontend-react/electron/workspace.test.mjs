@@ -316,6 +316,36 @@ test('Main 파일 저장·상태 조회·SQLite 이력·재열기에서 현재 A
   assert.deepEqual(await f.service.commitStatus(f.owner, { handle: f.payload.handle, operationId: f.payload.operationId }), { status: 'committed', result })
 })
 
+test('세트 생성·복제·이름/설명 편집·삭제 및 기본 지정이 실제 파일에 저장된다', async t => {
+  const f = await saveFixture(t)
+  const before = await f.service.snapshot(f.owner, { handle: f.payload.handle })
+  const candidate = JSON.parse(before.apis.find(item => item.id === f.api.id).json)
+  const [source, removed] = candidate.presets
+  const copied = { ...structuredClone(source), id: randomUUID(), name: '복제본' }
+  const added = { id: randomUUID(), name: '새 입력', description: '공유 설명',
+    values: structuredClone(removed.values) }
+  source.name = '변경한 이름'
+  source.description = '변경한 설명'
+  candidate.presets = [source, copied, added, ...candidate.presets.slice(2)]
+  candidate.defaultPresetId = copied.id
+  const payload = { ...f.payload, selectedPresetId: copied.id, presetManagement: true,
+    changes: [{ ...f.payload.changes[0], json: JSON.stringify(candidate) }] }
+  const { presetManagement, ...ordinary } = payload
+  await assert.rejects(f.service.commit(f.owner, { ...ordinary, operationId: randomUUID() }), code('INVALID_REQUEST'))
+  const overwrite = structuredClone(candidate)
+  overwrite.presets[0].values = structuredClone(removed.values)
+  await assert.rejects(f.service.commit(f.owner, { ...payload, operationId: randomUUID(),
+    changes: [{ ...payload.changes[0], json: JSON.stringify(overwrite) }] }), code('INVALID_REQUEST'))
+  await f.service.commit(f.owner, payload)
+  const after = await f.service.snapshot(f.owner, { handle: f.payload.handle })
+  const saved = JSON.parse(after.apis.find(item => item.id === candidate.id).json)
+  assert.deepEqual(saved, candidate)
+  assert.ok(!saved.presets.some(item => item.id === removed.id))
+  assert.deepEqual(after.workspace, before.workspace)
+  assert.deepEqual(after.environments, before.environments)
+  assert.deepEqual(after.apis.filter(item => item.id !== candidate.id), before.apis.filter(item => item.id !== candidate.id))
+})
+
 test('다른 창·잘못된 선택 세트·API 생성/다중 변경·다른 세트 덮어쓰기를 거부', async t => {
   const f = await saveFixture(t)
   await assert.rejects(f.service.commit({ ...f.owner, frame: {} }, f.payload), code('WORKSPACE_NOT_OPEN'))
