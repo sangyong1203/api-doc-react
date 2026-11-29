@@ -1,6 +1,6 @@
 # API Doc — React
 
-REST API를 등록·호출·문서화·테스트하고, API별 여러 payload 세트를 재사용하는 도구입니다. Electron Windows 앱과 브라우저 개발 화면에서 같은 React UI를 사용합니다. 현재 화면의 데이터와 요청 실행은 메모리·샘플 기반이며 실제 파일 저장·개인 DB의 화면 연동·API 실행은 후속 구현입니다.
+REST API를 등록·호출·문서화하고, API별 여러 payload 세트를 재사용하는 도구입니다. Electron Windows 앱과 브라우저 개발 화면에서 같은 React UI를 사용합니다. 현재 화면의 데이터와 요청 실행은 메모리·샘플 기반이며 실제 파일 저장·개인 DB의 화면 연동·API 실행은 후속 구현입니다.
 
 개발 범위·순서·완료 기준은 [개발 기획](../doc/plan.md), 전체 상태는 [개발 진행 현황](../doc/progress.md), 기능별 현재·검증·남은 작업은 현황에서 연결한 `doc/progress/`의 단계별 문서에서 관리합니다. 작업 시 [프로젝트 규칙](../AGENTS.md)을 함께 확인합니다.
 
@@ -176,8 +176,7 @@ frontend-react/
     │   ├── environments/           # 환경·변수·대상 API 인증 설정
     │   ├── payload-presets/        # API별 입력 세트 관리
     │   ├── documentation/          # 명세·예시·문서 미리보기
-    │   ├── api-tests/              # 검증 규칙·컬렉션 및 세트 실행
-    │   ├── history/                # 개인 실행 이력
+    │   ├── history/                # API 저장 이력
     │   ├── mock-data/              # 데이터 생성·미리보기·대량 등록·초기화
     │   └── settings/               # 개인 UI 설정
     ├── components/
