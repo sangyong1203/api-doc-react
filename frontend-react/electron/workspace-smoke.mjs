@@ -31,7 +31,7 @@ const git = (directory, ...args) => promisify(execFile)('git', ['-C', directory,
 async function wait(expression) {
   for (let attempt = 0; attempt < 150; attempt++) { if (await renderer.evaluate(expression)) { return }
     await delay(100) }
-  const message = await renderer.evaluate(`document.querySelector(${JSON.stringify(`${visible} .request-validation-error`)})?.textContent ?? ''`)
+  const message = await renderer.evaluate(`document.querySelector(${JSON.stringify(`${visible} .request-validation-error, ${visible} .response-error`)})?.textContent ?? ''`)
   throw new Error(`UI condition timeout: ${expression}; message: ${message}`)
 }
 async function click(selector) {
@@ -631,6 +631,14 @@ try {
   let receivedRequest
   const httpServer = createServer((request, response) => {
     receivedRequest = { url: request.url, method: request.method, authorized: request.headers.authorization === `Bearer ${secretFixture}` }
+    if (request.url === '/response-json') {
+      response.writeHead(200, { 'content-type': 'application/json' }).end('{"id":9007199254740993,"items":[]}')
+      return
+    }
+    if (request.url === '/response-binary') {
+      response.writeHead(200, { 'content-type': 'application/octet-stream' }).end(Buffer.of(0, 255))
+      return
+    }
     response.writeHead(422, { 'content-type': 'text/plain; charset=utf-8', 'x-test-response': 'local' }).end('로컬 서버 원본 응답\n')
   })
   httpServer.listen(0, '127.0.0.1')
@@ -641,6 +649,16 @@ try {
     await wait(`document.querySelector('${visible} .response-metrics')?.textContent.includes('422')`)
     assert.deepEqual(receivedRequest, { url: '/preset', method: 'GET', authorized: true })
     assert.equal(await renderer.evaluate(`document.querySelector('${visible} .response-view-content[data-state="active"] .response-code').textContent`), '로컬 서버 원본 응답\n')
+    assert.match(await renderer.evaluate(`document.querySelector('${visible} .response-body-format').textContent`), /텍스트.*text\/plain/)
+    assert.match(await renderer.evaluate(`document.querySelector('${visible} .response-measurement-notice').textContent`), /8 MiB/)
+    await input(`${visible} .url-input`, `http://127.0.0.1:${httpServer.address().port}/response-json`)
+    await click(`${visible} .request-send`)
+    await wait(`document.querySelector('${visible} .response-body-format')?.textContent.includes('JSON')`)
+    assert.equal(await renderer.evaluate(`document.querySelector('${visible} .response-body code').textContent`), '{\n  "id": 9007199254740993,\n  "items": []\n}')
+    await input(`${visible} .url-input`, `http://127.0.0.1:${httpServer.address().port}/response-binary`)
+    await click(`${visible} .request-send`)
+    await wait(`Boolean(document.querySelector('${visible} .response-binary-notice'))`)
+    assert.match(await renderer.evaluate(`document.querySelector('${visible} .response-metrics').textContent`), /본문 2 B/)
     assert.equal(JSON.parse(await readFile(variableFile, 'utf8')).url, '{{baseUrl}}/{{route}}')
     await input(`${visible} .url-input`, '{{baseUrl}}/{{route}}')
     console.log('HTTP UI passed: unsaved URL, selected preset, live authentication and original 422 response.')

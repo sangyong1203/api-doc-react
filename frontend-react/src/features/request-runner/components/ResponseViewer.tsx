@@ -1,4 +1,6 @@
+import { useMemo } from 'react'
 import { ArrowDownToLine, CircleAlert, LoaderCircle } from 'lucide-react'
+import { HTTP_RESPONSE_LIMIT_MIB } from '@/types/desktopData'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
@@ -6,7 +8,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/
 import { Separator } from '@/components/ui/separator'
 import { TabsContent } from '@/components/ui/tabs'
 import { ViewTabs } from '@/components/ViewTabs'
-import type { ExecutionState, RequestSnapshot } from '@/features/workspace/types'
+import type { ExecutionState, RequestSnapshot, ResponseData } from '@/features/workspace/types'
 
 type ResponseViewerProps = {
   execution: ExecutionState
@@ -27,14 +29,56 @@ function hasBodyPayload(body: string): boolean {
   return true
 }
 
+/** 들여쓰기만 바꿔 큰 정수, 중복 키, 문자열 이스케이프를 서버 원문 그대로 유지합니다. */
+function formatJsonBody(body: string): string {
+  if (body.length > 256 * 1024) { return body }
+  let depth = 0
+  let maxDepth = 0
+  const formatted = body.replace(/"(?:[^"\\]|\\[\s\S])*"|[[{]\s*[\]}]|[[\]{},:]|\s+/g, token => {
+    if (token.startsWith('"')) { return token }
+    if (token.length > 1 && token.trim()) { return token[0] + token[token.length - 1] }
+    if (token === '{' || token === '[') {
+      depth += 1
+      maxDepth = Math.max(depth, maxDepth)
+      return token + '\n' + '  '.repeat(Math.min(depth, 32))
+    }
+    if (token === '}' || token === ']') {
+      depth -= 1
+      return '\n' + '  '.repeat(Math.min(depth, 32)) + token
+    }
+    if (token === ',') { return ',\n' + '  '.repeat(Math.min(depth, 32)) }
+    if (token === ':') { return ': ' }
+    return ''
+  })
+  return maxDepth > 32 ? body : formatted
+}
+
+function ResponseBody({ response }: { response: ResponseData }) {
+  const displayedBody = useMemo(() => response.bodyKind === 'json' ? formatJsonBody(response.body) : response.body,
+    [response.body, response.bodyKind])
+  const bodyLabel = response.sizeBytes === 0 ? '본문 없음'
+    : { json: 'JSON', text: '텍스트', binary: '바이너리' }[response.bodyKind]
+
+  return (
+    <section className="response-body min-w-0" aria-label="응답 본문">
+      <p className="response-body-format request-snapshot-notice break-all">
+        {bodyLabel} · Content-Type {response.contentType ?? '(없음)'}
+      </p>
+      {response.bodyKind === 'binary'
+        ? <p className="response-binary-notice request-snapshot-notice">바이너리, 압축 또는 UTF-8로 읽을 수 없는 본문은 미리보기를 제공하지 않습니다.</p>
+        : <pre className="response-code"><code>{displayedBody || '(본문 없음)'}</code></pre>}
+    </section>
+  )
+}
+
 export function ResponseViewer({ execution, requestSnapshot, live }: ResponseViewerProps) {
   const responseMetrics = execution.status === 'complete' ? (
     <div className="response-metrics">
       <Badge variant={execution.response.status >= 400 ? 'error' : 'success'}>
         {execution.response.status} {execution.response.statusText}
       </Badge>
-      <Badge variant="outline">{execution.response.durationMs} ms</Badge>
-      <Badge variant="outline">{execution.response.sizeBytes} B</Badge>
+      <Badge variant="outline">경과 시간 {execution.response.durationMs} ms</Badge>
+      <Badge variant="outline">본문 {execution.response.sizeBytes.toLocaleString('ko-KR')} B</Badge>
     </div>
   ) : null
 
@@ -98,7 +142,7 @@ export function ResponseViewer({ execution, requestSnapshot, live }: ResponseVie
             <TabsContent className="response-view-content" value="response" aria-busy={execution.status === 'running'}>
               {responseMetrics}
               {execution.status === 'complete' ? (
-                <pre className="response-code"><code>{execution.response.body || '(본문 없음)'}</code></pre>
+                <ResponseBody response={execution.response} />
               ) : execution.status === 'error' ? (
                 <Alert className="response-error" variant="error">
                   <CircleAlert aria-hidden="true" />
@@ -125,6 +169,9 @@ export function ResponseViewer({ execution, requestSnapshot, live }: ResponseVie
                   </EmptyHeader>
                 </Empty>
               )}
+              {live && <p className="response-measurement-notice request-snapshot-notice">
+                경과 시간은 요청 시작부터 본문 수신 완료까지입니다. 크기는 헤더를 제외한 수신 본문 바이트입니다. 본문 수신 한도는 {HTTP_RESPONSE_LIMIT_MIB} MiB입니다.
+              </p>}
             </TabsContent>
           </ViewTabs>
           <div className="sr-only" role="status">

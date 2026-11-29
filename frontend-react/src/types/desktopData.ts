@@ -37,7 +37,9 @@ export type ExecuteHttp = {
   headers: Array<{ name: string; value: string }>
   body: HttpRequestBody
 }
-export type HttpResponse = { status: number; statusText: string; headers: string; body: string; durationMs: number; sizeBytes: number;
+export const HTTP_RESPONSE_LIMIT_MIB = 8
+export type HttpResponse = { status: number; statusText: string; headers: string; body: string;
+  bodyKind: 'json' | 'text' | 'binary'; contentType: string | null; durationMs: number; sizeBytes: number;
   sent: { bodyBytes: number; generatedContentType: string | null } }
 export type DesktopResult<T> =
   | { requestId: EntityId; ok: true; data: T }

@@ -90,14 +90,19 @@ const personalBridge: DesktopBridge['personal'] = {
     && historySummary(value.summary, request.payload.apiId) && plain(value.summary) && value.summary.id === request.payload.historyId
     && typeof value.json === 'string' && new TextEncoder().encode(value.json).byteLength <= 8 * 1024 * 1024),
 }
+// 샌드박스 Preload는 로컬 모듈을 런타임에서 불러올 수 없으므로 Main의 상한에 맞춰 검사합니다.
+const maxResponseBytes = 8 * 1024 * 1024
 const httpBridge: DesktopBridge['http'] = {
   execute: request => workspaceCall('http:execute', request, value => plain(value)
-    && keys(value, ['status', 'statusText', 'headers', 'body', 'durationMs', 'sizeBytes', 'sent'])
+    && keys(value, ['status', 'statusText', 'headers', 'body', 'bodyKind', 'contentType', 'durationMs', 'sizeBytes', 'sent'])
     && typeof value.status === 'number' && Number.isInteger(value.status) && value.status >= 100 && value.status <= 999
     && typeof value.statusText === 'string' && value.statusText.length <= 16384
     && typeof value.headers === 'string' && value.headers.length <= 32768
-    && typeof value.body === 'string' && value.body.length <= 4 * 1024 * 1024
-    && typeof value.sizeBytes === 'number' && Number.isInteger(value.sizeBytes) && value.sizeBytes >= 0 && value.sizeBytes <= 4 * 1024 * 1024
+    && (value.bodyKind === 'json' || value.bodyKind === 'text' || value.bodyKind === 'binary')
+    && (value.contentType === null || typeof value.contentType === 'string' && value.contentType.length <= 16384)
+    && typeof value.body === 'string' && value.body.length <= maxResponseBytes
+    && (value.bodyKind !== 'binary' || value.body === '')
+    && typeof value.sizeBytes === 'number' && Number.isInteger(value.sizeBytes) && value.sizeBytes >= 0 && value.sizeBytes <= maxResponseBytes
     && typeof value.durationMs === 'number' && Number.isInteger(value.durationMs) && value.durationMs >= 0
     && plain(value.sent) && keys(value.sent, ['bodyBytes', 'generatedContentType'])
     && typeof value.sent.bodyBytes === 'number' && Number.isInteger(value.sent.bodyBytes) && value.sent.bodyBytes >= 0 && value.sent.bodyBytes <= 8 * 1024 * 1024

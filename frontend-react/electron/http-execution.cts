@@ -1,12 +1,12 @@
 import { request as httpRequest, validateHeaderName, validateHeaderValue } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import type { ClientRequest } from 'node:http'
-import type { HttpResponse } from '../src/types/desktopData.js'
+import { HTTP_RESPONSE_LIMIT_MIB, type HttpResponse } from '../src/types/desktopData.js'
 import { object, text } from './personal-data-validation.cjs'
 import { WorkspaceError } from './workspace-format.cjs'
 
 const MAX_BODY = 8 * 1024 * 1024
-const MAX_RESPONSE = 4 * 1024 * 1024
+const MAX_RESPONSE = HTTP_RESPONSE_LIMIT_MIB * 1024 * 1024
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 const contentTypes = { json: 'application/json', text: 'text/plain; charset=utf-8', urlencoded: 'application/x-www-form-urlencoded' }
 // Node가 메시지 프레이밍과 목적 호스트를 계산합니다.
@@ -108,27 +108,46 @@ export async function executeHttp(input: unknown): Promise<HttpResponse> {
           sizeBytes += chunk.length
           if (sizeBytes > MAX_RESPONSE) {
             clearTimeout(timeout)
-            reject(new WorkspaceError('HTTP_RESPONSE_TOO_LARGE', '응답 본문이 4 MiB를 초과했습니다.'))
+            reject(new WorkspaceError('HTTP_RESPONSE_TOO_LARGE', `응답 본문이 ${HTTP_RESPONSE_LIMIT_MIB} MiB를 초과했습니다.`))
             outbound.destroy()
           } else { chunks.push(chunk) }
         })
         response.on('end', () => {
+          const durationMs = Math.round(performance.now() - started)
           clearTimeout(timeout)
           const rawHeaders = response.rawHeaders
           const lines = Array.from({ length: rawHeaders.length / 2 }, (_, i) => `${rawHeaders[i * 2]}: ${rawHeaders[i * 2 + 1]}`)
           const status = response.statusCode
           if (!status) { fail(); return }
-          const encoding = response.headers['content-encoding']
+          const encoding = response.headers['content-encoding']?.trim().toLowerCase()
+          const contentType = response.headers['content-type'] ?? null
+          const mediaType = contentType?.split(';', 1)[0].trim().toLowerCase() ?? ''
+          let bodyKind: HttpResponse['bodyKind'] = 'text'
           let body = ''
           if (sizeBytes > 0) {
-            try {
-              if (encoding && encoding !== 'identity') { throw new Error() }
-              body = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks))
-              if (body.includes('\0')) { throw new Error() }
-            } catch { body = '[바이너리 또는 UTF-8이 아닌 응답 본문]' }
+            if ((encoding && encoding !== 'identity')
+              || /^(?:audio|video|font)\//.test(mediaType)
+              || (mediaType.startsWith('image/') && mediaType !== 'image/svg+xml')
+              || /^application\/(?:octet-stream|pdf|zip|gzip|wasm)$/.test(mediaType)) {
+              bodyKind = 'binary'
+            } else {
+              try {
+                body = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks))
+                if (body.includes('\0')) { throw new Error() }
+              } catch {
+                bodyKind = 'binary'
+                body = ''
+              }
+              if (bodyKind === 'text' && (mediaType === 'application/json' || mediaType.endsWith('+json'))) {
+                try {
+                  JSON.parse(body.replace(/^\uFEFF/, ''))
+                  bodyKind = 'json'
+                } catch { /* 잘못된 JSON은 원문 텍스트로 표시합니다. */ }
+              }
+            }
           }
-          resolve({ status, statusText: response.statusMessage ?? '', headers: lines.join('\n'), body,
-            sizeBytes, durationMs: Math.round(performance.now() - started), sent: { bodyBytes: bytes?.length ?? 0, generatedContentType } })
+          resolve({ status, statusText: response.statusMessage ?? '', headers: lines.join('\n'), body, bodyKind, contentType,
+            sizeBytes, durationMs, sent: { bodyBytes: bytes?.length ?? 0, generatedContentType } })
         })
       })
       outbound.on('error', fail)

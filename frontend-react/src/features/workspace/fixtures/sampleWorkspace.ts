@@ -1,4 +1,4 @@
-import type { HttpMethod, SampleRequest, SampleResponse, WorkspaceCollection, WorkspaceFolder } from '../types'
+import type { HttpMethod, SampleRequest, ResponseData, WorkspaceCollection, WorkspaceFolder } from '../types'
 
 export const SAMPLE_COLLECTIONS: WorkspaceCollection[] = [{ id: 'robot-api', name: 'Robot API' }]
 export const SAMPLE_FOLDERS: WorkspaceFolder[] = [
@@ -37,7 +37,7 @@ export const SAMPLE_REQUESTS: SampleRequest[] = [
 ]
 
 // 입력을 서버로 전송하지 않고 API별 고정 성공 응답을 만듭니다.
-export function createSampleResponse(requestId: string, method: HttpMethod): SampleResponse {
+export function createSampleResponse(requestId: string, method: HttpMethod): ResponseData {
   const status = method === 'POST' ? 201 : 200
   let data: unknown = { robotId: 'robot-001', name: '배송 로봇 A', zone: 'A-01', status: 'online' }
   if (requestId === 'robots-list') {
@@ -51,6 +51,7 @@ export function createSampleResponse(requestId: string, method: HttpMethod): Sam
   return {
     status, statusText: status === 201 ? 'Created' : 'OK',
     body, headers: 'content-type: application/json; charset=utf-8\nx-apidoc-mode: sample',
+    bodyKind: body ? 'json' : 'text', contentType: 'application/json; charset=utf-8',
     durationMs: 128, sizeBytes: new TextEncoder().encode(body).length,
   }
 }

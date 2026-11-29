@@ -47,11 +47,13 @@ type DesktopResult<T> =
 
 | 메서드 / 채널 | 입력 | 결과 |
 | --- | --- | --- |
-| `http.execute` / `http:execute` | 작업 폴더 handle·API ID·메서드·치환한 URL·헤더 목록·본문 텍스트 또는 순서가 있는 Multipart 항목 | HTTP 상태·헤더·본문·소요 시간(ms)·크기(bytes)·전송한 본문 크기·자동 Content-Type |
+| `http.execute` / `http:execute` | 작업 폴더 handle·API ID·메서드·치환한 URL·헤더 목록·본문 텍스트 또는 순서가 있는 Multipart 항목 | HTTP 상태·헤더·본문·본문 유형·응답 Content-Type·소요 시간(ms)·크기(bytes)·전송한 본문 크기·자동 Content-Type |
 
 - Main은 신뢰된 주 프레임, 작업 폴더 handle, 현재 API의 소유 관계와 입력 형식을 검증한다. Renderer의 현재 편집 복사본을 사용하며 실행 시 파일을 저장하지 않는다.
 - `http`·`https`만 지원하며 URL 내 계정 정보와 사용자가 지정한 HTTP 프레이밍 헤더는 거부한다. HTTPS 인증서 검증을 켜고 리다이렉트 추적·재시도·자동 쿠키 저장 없이 한 건을 보낸다.
-- 창마다 한 건을 처리한다. 자동 타임아웃은 30초, 요청 본문은 최대 8 MiB, 응답 본문은 최대 4 MiB다. 4xx·5xx는 정상 HTTP 응답으로 표시한다. UTF-8로 표시할 수 없는 본문은 별도 상태로 안내한다. 사용자 취소와 바이너리 저장은 후속 범위다.
+- 창마다 한 건을 처리한다. 자동 타임아웃은 30초이며 요청과 응답 본문은 각각 최대 8 MiB다. 응답 본문 상한을 초과하면 수신을 중단하고 `HTTP_RESPONSE_TOO_LARGE`를 반환한다. 4xx·5xx도 HTTP 응답으로 표시한다.
+- 경과 시간은 네트워크 요청 시작부터 본문 수신 완료까지다. 크기는 헤더·HTTP 전송 프레이밍을 제외한 수신 본문 바이트로, 압축 응답은 압축된 상태로 센다.
+- 응답 본문 유형은 `json`, `text`, `binary`다. JSON 미디어 유형의 유효한 UTF-8 JSON은 `json`으로 분류한다. 읽을 수 있는 나머지 UTF-8 본문과 빈 본문은 `text`다. 바이너리 유형·압축 본문·UTF-8로 읽을 수 없는 본문은 `binary`로 표시하며 Renderer에 본문 바이트를 전달하지 않는다.
 - Multipart는 활성 텍스트 행과 선택 파일의 이름·미디어 유형·바이트를 순서대로 전달한다. Main이 본문과 boundary가 포함된 Content-Type을 생성하고, Multipart의 수동 Content-Type보다 우선한다. 파일 경로를 전달하지 않으며 8 MiB 상한은 boundary를 포함한 최종 전송 본문에 적용한다. 화면에 표시하는 파일 정보는 이름과 크기다.
 - 실행에 사용한 URL·인증값·응답은 공유 파일, SQLite 저장 이력이나 로그에 기록하지 않는다. 요청 미리보기에는 비밀값을 가린다.
 

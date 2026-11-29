@@ -63,19 +63,12 @@ export type SampleRequest = {
   errorResponses: ErrorResponseExample[]
 }
 
-export type SampleResponse = {
-  status: number
-  statusText: string
-  body: string
-  headers: string
-  durationMs: number
-  sizeBytes: number
-}
+export type ResponseData = Omit<import('../../types/desktopData.js').HttpResponse, 'sent'>
 
 export type ExecutionState =
   | { status: 'idle' | 'running' | 'cancelled' }
   | { status: 'error'; message: string }
-  | { status: 'complete'; response: SampleResponse }
+  | { status: 'complete'; response: ResponseData }
 
 export type RequestSnapshot = {
   requestUrl: string

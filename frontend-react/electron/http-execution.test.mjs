@@ -7,6 +7,46 @@ import { Buffer } from 'node:buffer'
 
 const { executeHttp } = createRequire(import.meta.url)('../dist-electron/electron/http-execution.cjs')
 
+test('응답 형식, 원본 크기, 수신 완료 시간 및 8 MiB 경계를 확인한다', async t => {
+  const limit = 8 * 1024 * 1024
+  const json = '{"id":9007199254740993,"message":"한글"}'
+  const cases = [
+    ['application/problem+json', json, 'json', json],
+    ['application/json', '{잘못된 JSON', 'text', '{잘못된 JSON'],
+    ['text/plain', ' 한글\n', 'text', ' 한글\n'],
+    ['application/octet-stream', 'ASCII', 'binary', ''],
+    ['text/plain', Buffer.of(0xff), 'binary', ''],
+    ['application/json', '', 'text', ''],
+    ['application/octet-stream', Buffer.alloc(limit), 'binary', ''],
+    ['application/octet-stream', Buffer.alloc(limit + 1), null, ''],
+  ]
+  const server = createServer((request, response) => {
+    const [contentType, body] = cases[Number(request.url.slice(1))]
+    response.writeHead(422, { 'Content-Type': contentType, 'Set-Cookie': ['a=1', 'b=2'] })
+    response.flushHeaders()
+    setTimeout(() => response.end(body), 25)
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const base = `http://127.0.0.1:${server.address().port}`
+  for (const [index, [contentType, body, bodyKind, expectedBody]] of cases.entries()) {
+    const result = executeHttp({ method: 'GET', url: `${base}/${index}`, headers: [], body: { format: 'none', text: '' } })
+    if (bodyKind === null) {
+      await assert.rejects(result, { code: 'HTTP_RESPONSE_TOO_LARGE', message: '응답 본문이 8 MiB를 초과했습니다.' })
+      continue
+    }
+    const response = await result
+    assert.equal(response.status, 422)
+    assert.equal(response.contentType, contentType)
+    assert.equal(response.bodyKind, bodyKind)
+    assert.equal(response.body, expectedBody)
+    assert.equal(response.sizeBytes, Buffer.byteLength(body))
+    assert.ok(response.durationMs >= 20)
+    assert.match(response.headers, /Set-Cookie: a=1\nSet-Cookie: b=2/)
+  }
+})
+
 test('로컬 서버에서 일곱 메서드, UTF-8 본문, 오류 응답, 리다이렉트 비추적을 확인한다', async t => {
   const requests = []
   const server = createServer(async (request, response) => {
