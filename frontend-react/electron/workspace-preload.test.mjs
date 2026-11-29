@@ -20,13 +20,30 @@ function fixture(invoke, timers = {}) {
 }
 const request = () => ({ requestId: randomUUID(), payload: { source: 'dialog' } })
 
-test('Preload는 구현된 여섯 채널만 노출하고 취소 응답을 성공으로 구분한다', async () => {
+test('Preload는 구현된 작업 폴더 및 읽기 전용 이력 메서드만 노출한다', async () => {
   const { bridge, realm, calls } = fixture((_channel, request) => ({ requestId: request.requestId, ok: true, data: { status: 'cancelled' } }))
   assert.deepEqual(Object.keys(bridge.workspace).sort(), ['commit', 'commitStatus', 'create', 'open', 'release', 'snapshot'])
+  assert.deepEqual(Object.keys(bridge.personal).sort(), ['history', 'historyEntry'])
   const result = await bridge.workspace.open(realm(request()))
   assert.equal(result.ok, true); assert.equal(result.data.status, 'cancelled')
   assert.deepEqual(calls, ['workspace:open'])
   assert.equal(bridge.invoke, undefined)
+})
+
+test('이력 목록과 상세 응답에서 현재 API와 이력 ID를 검증한다', async () => {
+  const summary = { id: randomUUID(), apiId: randomUUID(), savedAt: new Date().toISOString(), presetName: '기본', method: 'GET', url: '/test' }
+  const detail = { summary, json: '{}' }
+  const { bridge, realm, calls } = fixture((channel, request) => ({
+    requestId: request.requestId, ok: true, data: channel === 'personal:history' ? { items: [summary], nextBeforeId: null } : detail,
+  }))
+  const scope = { handle: randomUUID(), apiId: summary.apiId }
+  const list = payload => bridge.personal.history(realm({ requestId: randomUUID(), payload: { ...scope, beforeId: null, limit: 100, ...payload } }))
+  const entry = historyId => bridge.personal.historyEntry(realm({ requestId: randomUUID(), payload: { ...scope, historyId } }))
+  assert.equal((await list({})).ok, true)
+  assert.equal((await list({ apiId: randomUUID() })).error.code, 'IPC_UNAVAILABLE')
+  assert.equal((await entry(summary.id)).ok, true)
+  assert.equal((await entry(randomUUID())).error.code, 'IPC_UNAVAILABLE')
+  assert.deepEqual(calls, ['personal:history', 'personal:history', 'personal:history-entry', 'personal:history-entry'])
 })
 
 test('Preload는 불일치 추적 ID와 잘못된 snapshot·오류 필드를 거부한다', async () => {

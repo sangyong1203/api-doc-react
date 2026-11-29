@@ -135,6 +135,31 @@ export class WorkspaceService {
     if (snapshot.workspace.id !== item.connection.workspaceId) { throw new WorkspaceError('WORKSPACE_NOT_OPEN') }
     return snapshot
   }
+  private async historyScope(owner: WorkspaceOwner, handle: unknown, apiId: unknown) {
+    uuid(apiId)
+    const connection = this.connection(owner, handle).connection
+    const snapshot = await this.snapshot(owner, { handle })
+    if (!snapshot.apis.some(api => api.id === apiId)) { throw new WorkspaceError('WORKSPACE_NOT_FOUND', '현재 작업 폴더에서 API를 찾을 수 없습니다.') }
+    return { localFolderId: connection.localFolderId, workspaceId: connection.workspaceId }
+  }
+  async history(owner: WorkspaceOwner, input: unknown) {
+    const data = object(input, ['handle', 'apiId', 'beforeId', 'limit'])
+    uuid(data.apiId)
+    if (data.beforeId !== null) { uuid(data.beforeId) }
+    if (typeof data.limit !== 'number' || !Number.isInteger(data.limit) || data.limit < 1 || data.limit > 100) { throw new WorkspaceError('INVALID_REQUEST') }
+    const scope = await this.historyScope(owner, data.handle, data.apiId)
+    const result = await this.database.personal.history({ scope, apiId: data.apiId, beforeId: data.beforeId, limit: data.limit })
+    this.connection(owner, data.handle)
+    return result
+  }
+  async historyEntry(owner: WorkspaceOwner, input: unknown) {
+    const data = object(input, ['handle', 'apiId', 'historyId'])
+    uuid(data.apiId); uuid(data.historyId)
+    const scope = await this.historyScope(owner, data.handle, data.apiId)
+    const result = await this.database.personal.historyEntry({ scope, apiId: data.apiId, historyId: data.historyId })
+    this.connection(owner, data.handle)
+    return result
+  }
   /** 종료 승인이 난 뒤 새 IPC를 막고, 파일 쓰기와 뒤따르는 개인 이력 처리가 끝날 때까지 기다립니다. */
   async drain(): Promise<void> { await Promise.allSettled([...this.writes]) }
   commit(owner: WorkspaceOwner, input: unknown): Promise<CommittedWorkspace> {

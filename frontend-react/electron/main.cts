@@ -68,6 +68,13 @@ function registerWorkspaceIpc() {
       })
     })
   }
+  for (const [channel, operation] of [['personal:history', 'history'], ['personal:history-entry', 'historyEntry']] as const) {
+    ipcMain.handle(channel, (event, request: unknown) => {
+      const trusted = !closeInProgress && isTrustedIpcSender(event, mainWindow?.webContents ?? null, devUrl)
+      const owner = { windowId: event.sender.id, frame: event.senderFrame! }
+      return workspaceResult(request, trusted, async payload => (await getWorkspaceService())[operation](owner, payload))
+    })
+  }
 }
 
 function getDevUrl(): string | null {

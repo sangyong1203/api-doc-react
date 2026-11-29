@@ -7,7 +7,7 @@
 ## 1. 계약과 실제 노출의 구분
 
 - 현재 `window.apidocDesktop`에는 내장 버전·종료 상태 조회/응답과 `workspace.open/create/snapshot/release/commit/commitStatus`를 제공한다. 기존 종료 확인 동작은 유지한다.
-- 파일·개인 저장소의 전체 명세는 `frontend-react/src/types/desktopData.ts`의 `DesktopDataApi`로 정의한다. `DesktopBridge`에는 작업 폴더 메서드 여섯 개를 연결한다. 저장 범위는 API 편집과 컬렉션·폴더·API 관리이며 개인 데이터 직접 호출은 후속 범위다.
+- 파일·개인 저장소의 전체 명세는 `frontend-react/src/types/desktopData.ts`의 `DesktopDataApi`로 정의한다. `DesktopBridge`에는 작업 폴더 메서드와 개인 저장 이력의 읽기 메서드를 연결한다. 저장 범위는 API 편집과 컬렉션·폴더·API 관리다.
 - 아래 메서드는 각 기능의 Main 처리·입력/결과 검증·실패 경로를 구현한 뒤에만 Preload에 추가한다. 미구현 기능이 성공한 것처럼 반환하는 임시 API는 제공하지 않는다.
 - Preload는 고정 채널에 연결한 작업별 함수만 노출한다. Renderer에는 `invoke(channel, ...)`, `ipcRenderer`, 이벤트 객체, SQL·DB 경로·임의 파일 읽기/쓰기 기능을 제공하지 않는다.
 - 실제 API 요청 실행의 주소·파일 업로드·취소·응답 전송 계약은 05 단계에서 별도 정의한다. 작업 폴더 핸들은 임의 네트워크/업로드 파일 접근 권한으로 사용하지 않는다.
@@ -94,6 +94,8 @@ SQLite 연결·경로·SQL은 Main/DB Worker 내부에 둔다. Renderer는 작�
 | `personal.removeDraft` / `personal:remove-draft` | 초안 키·기대 revision | null |
 | `personal.history` / `personal:history` | handle·API ID·이전 페이지 마지막 ID 또는 null·개수 | 저장 이력 요약 목록과 다음 조회 ID |
 | `personal.historyEntry` / `personal:history-entry` | handle·API ID·이력 ID | 이력 요약과 복원용 JSON |
+
+Preload에 연결한 개인 저장소 API는 `history`와 `historyEntry`다. Main은 호출 화면과 작업 폴더 핸들, 현재 파일의 API 존재 여부를 검증하고 DB 조회 범위를 현재 폴더·작업 공간·API로 한정한다.
 
 - 개인 설정은 앱 전역과 작업 공간별 scope를 구분한다. Main이 핸들로 localFolderId·workspaceId를 결정하며 Renderer가 임의 DB 키를 지정하지 않는다.
 - API 명세·문서 초안과 세트 값 초안은 `DraftTarget`으로 구분한다. 편집 세션별로 격리하고 서로의 초안을 자동으로 덮어쓰지 않는다. 재실행 시 drafts로 이전 편집 세션의 복구 후보를 조회한 뒤 필요한 초안을 읽는다. 요약 목록에는 실제 입력값을 포함하지 않는다.

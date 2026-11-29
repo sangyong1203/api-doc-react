@@ -53,7 +53,7 @@ export function RequestToolbar({ request, collectionName, folderName, dirty, run
           <Button className="request-document text-xs" variant="outline" size="sm" onClick={onDocument}>
             <FileText aria-hidden="true" />문서
           </Button>
-          <Button className="request-history text-xs" variant="outline" size="sm" disabled={fileWorkspace} onClick={onHistory}>
+          <Button className="request-history text-xs" variant="outline" size="sm" disabled={saving || savePending || saveBlocked} onClick={onHistory}>
             <History aria-hidden="true" />이력
           </Button>
         </div>

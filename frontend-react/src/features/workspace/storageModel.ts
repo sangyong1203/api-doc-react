@@ -108,3 +108,30 @@ export function encodeApiEdit(snapshot: WorkspaceSnapshot, request: SampleReques
     documentation: { description: request.documentation?.description ?? '', requestExample: request.documentation?.requestExample ?? '', responseExample: request.documentation?.responseExample ?? '' },
     defaultPresetId: api.defaultPresetId, presets: api.presets.map(preset => ({ id: preset.id, name: preset.name, description: preset.description, values: preset.id === selectedPresetId ? values : allowed(preset.values) })) }
 }
+
+/** 이력의 공통 명세와 값으로 화면 모델을 만들되 현재 세트의 비밀 참조는 미입력 상태로 유지합니다. */
+export function decodeHistoryRequest(connection: WorkspaceConnection, snapshot: WorkspaceSnapshot, apiId: string, presetId: string, json: string): SampleRequest {
+  const document = snapshot.apis.find(api => api.id === apiId)
+  if (!document) { throw new Error('복원할 API를 찾을 수 없습니다.') }
+  const original = JSON.parse(document.json) as SharedApi
+  const current = original.presets.find(preset => preset.id === presetId)
+  if (!current) { throw new Error('복원할 입력 세트를 선택하세요.') }
+  const history = JSON.parse(json) as {
+    common: Pick<SharedApi, 'method' | 'url' | 'request' | 'response' | 'documentation'>
+    selectedPreset: Pick<SharedApi['presets'][number], 'id' | 'name' | 'values'>
+  }
+  const values = history.selectedPreset.values
+  for (const section of ['path', 'query', 'headers', 'multipart'] as const) {
+    for (const [id, cell] of Object.entries(current.values[section])) {
+      if (cell.secretRef && values[section][id]) { values[section][id] = { enabled: values[section][id].enabled, secretRef: cell.secretRef } }
+    }
+  }
+  for (const [id, value] of Object.entries(current.values.body.fields)) {
+    if (typeof value === 'object' && Object.hasOwn(values.body.fields, id)) { values.body.fields[id] = value }
+  }
+  const historical = { ...original, ...history.common, defaultPresetId: presetId,
+    presets: [{ ...current, values }] } satisfies SharedApi
+  const restored = decodeFolderWorkspace(connection, { ...snapshot,
+    apis: snapshot.apis.map(api => api.id === apiId ? { ...api, json: JSON.stringify(historical) } : api) })
+  return restored.requests.find(request => request.id === apiId)!
+}

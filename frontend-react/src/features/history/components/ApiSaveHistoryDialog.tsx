@@ -9,24 +9,29 @@ import type { ApiSaveHistory } from '../types'
 
 type Props = {
   apiName: string
-  entries: ApiSaveHistory[]
-  onRestore: (entry: ApiSaveHistory) => void
+  entries: (Omit<ApiSaveHistory, 'request'> & { request: Pick<ApiSaveHistory['request'], 'method' | 'url'> })[]
+  onRestore: (id: string) => void
   onClose: () => void
+  stored?: boolean
+  busy?: boolean
+  error?: string | null
 }
 
-export function ApiSaveHistoryDialog({ apiName, entries, onRestore, onClose }: Props) {
+export function ApiSaveHistoryDialog({ apiName, entries, onRestore, onClose, stored, busy, error }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const selected = entries.find((entry) => entry.id === selectedId)
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) { onClose() } }}>
+    <Dialog open onOpenChange={(open) => { if (!open && !busy) { onClose() } }}>
       <DialogContent className="api-save-history-dialog flex max-h-[85dvh] max-w-3xl flex-col overflow-hidden">
         <DialogTitle>{apiName} · 저장 이력</DialogTitle>
         <DialogDescription className="save-history-description text-xs">
-          * 저장 이력을 선택하면 당시 명세·문서·입력값을 현재 폼에 되돌릴 수 있습니다. 적용 후 저장 버튼을 눌러야 반영됩니다. 이력은 메모리에 보관하며 새로고침하면 초기화됩니다.
+          당시 명세·문서·입력값을 현재 폼과 선택한 입력 세트에 적용합니다. 파일에 반영하려면 저장을 눌러 주세요.
+          {!stored && ' 샘플 이력은 새로고침하면 초기화됩니다.'}
         </DialogDescription>
+        {error && <p className="save-history-error text-sm text-error" role="alert">{error}</p>}
         <div className="save-history-list min-h-0 overflow-y-auto" role="group" aria-label="API 저장 이력">
-          {entries.length === 0 ? (
+          {busy && entries.length === 0 ? <p className="save-history-loading text-sm" role="status">저장 이력을 불러오는 중입니다.</p> : entries.length === 0 && !error ? (
             <Empty className="save-history-empty min-h-48">
               <EmptyHeader>
                 <EmptyMedia variant="icon"><History aria-hidden="true" /></EmptyMedia>
@@ -55,8 +60,8 @@ export function ApiSaveHistoryDialog({ apiName, entries, onRestore, onClose }: P
           )}
         </div>
         <div className="save-history-actions flex shrink-0 justify-end gap-2">
-          <Button className="save-history-close" variant="outline" onClick={onClose}>닫기</Button>
-          <Button className="save-history-restore" disabled={!selected} onClick={() => { if (selected) { onRestore(selected) } }}>
+          <Button className="save-history-close" variant="outline" disabled={busy} onClick={onClose}>닫기</Button>
+          <Button className="save-history-restore" disabled={!selected || busy} onClick={() => { if (selected) { onRestore(selected.id) } }}>
             <RotateCcw aria-hidden="true" />되돌리기
           </Button>
         </div>

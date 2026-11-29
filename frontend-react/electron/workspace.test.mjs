@@ -248,6 +248,12 @@ test('Main 파일 저장·상태 조회·SQLite 이력·재열기에서 현재 A
   const history = await f.database.personal.history({ scope, apiId: f.api.id })
   assert.equal(history.items.length, 1)
   const entry = await f.database.personal.historyEntry({ scope, apiId: f.api.id, historyId: history.items[0].id })
+  const historyPayload = { handle: f.payload.handle, apiId: f.api.id, beforeId: null, limit: 100 }
+  assert.deepEqual(await f.service.history(f.owner, historyPayload), history)
+  assert.deepEqual(await f.service.historyEntry(f.owner, { handle: f.payload.handle, apiId: f.api.id, historyId: entry.summary.id }), entry)
+  await assert.rejects(f.service.history({ ...f.owner, frame: {} }, historyPayload), code('WORKSPACE_NOT_OPEN'))
+  await assert.rejects(f.service.history(f.owner, { ...historyPayload, apiId: randomUUID() }), code('WORKSPACE_NOT_FOUND'))
+  await assert.rejects(f.service.history(f.owner, { ...historyPayload, limit: 101 }), code('INVALID_REQUEST'))
   const json = JSON.parse(entry.json)
   assert.equal(json.common.url, f.api.url)
   assert.equal(json.selectedPreset.id, f.payload.selectedPresetId)
