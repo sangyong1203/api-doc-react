@@ -27,6 +27,8 @@ export type ErrorResponseExample = {
   fields: RequestField[]
 }
 
+export type RequestBodyFormat = 'none' | 'json' | 'text' | 'urlencoded' | 'multipart'
+
 export type SampleRequest = {
   id: string
   name: string
@@ -39,7 +41,9 @@ export type SampleRequest = {
   queryParams: RequestField[]
   headers: RequestField[]
   body: string
-  bodyFormat?: 'json' | 'multipart'
+  bodyFormat?: RequestBodyFormat
+  textBody?: string
+  urlencodedFields?: RequestField[]
   multipartFields?: RequestField[]
   // 브라우저에서 선택한 파일은 세트별 메모리 상태이며 공유 파일에 직렬화하지 않습니다.
   multipartFiles?: Record<string, { selectionId: string; file: File }>
@@ -68,7 +72,7 @@ export type ExecutionState =
 export type RequestSnapshot = {
   requestUrl: string
   queryString?: string
-  bodyFormat?: 'json' | 'multipart'
+  bodyFormat?: RequestBodyFormat
   body: string
   pathParams: Array<Pick<RequestField, 'name' | 'value'>>
   queryParams: Array<Pick<RequestField, 'name' | 'value'>>

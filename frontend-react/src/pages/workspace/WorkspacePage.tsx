@@ -595,15 +595,16 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
       return
     }
     const { request } = activeTab
-    const error = validateRequest(request)
+    const sendBody = request.method !== 'GET' && request.method !== 'HEAD'
+    const error = validateRequest(sendBody ? request : { ...request, bodyFormat: 'none' })
     if (error) { setRequestError({ id: request.id, message: error }); return }
     setRequestError(null)
     // 실행 이후 편집과 독립적으로 당시 본문·파라미터·헤더를 유지합니다.
     const query = serializeQuery(request.queryParams, request.schema?.fields)
     const requestSnapshot = {
       requestUrl: createRequestUrl(request.url, query.queryString),
-      bodyFormat: request.bodyFormat ?? 'json',
-      body: getRequestBody(request),
+      bodyFormat: sendBody ? request.bodyFormat ?? 'json' : 'none' as const,
+      body: sendBody ? getRequestBody(request) : '',
       pathParams: copyActiveFields(request.pathParams),
       queryParams: query.fields,
       queryString: query.queryString,

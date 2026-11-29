@@ -265,3 +265,19 @@ test('Body 사용 여부는 입력 세트별로 복사·복원하고 API 명세�
   restored.bodyEnabled[name.id] = true
   assert.equal(preset.bodyEnabled[name.id], false)
 })
+
+test('URL 인코딩 폼은 활성 중복 키의 순서와 문자열을 보존하고 텍스트는 원문을 유지한다', () => {
+  const request = { pathParams: [], queryParams: [], headers: [], body: '', bodyFormat: 'urlencoded', textBody: '  한 글\n&+  ',
+    urlencodedFields: [
+      { id: 'one', name: 'tag', enabled: true, value: '한 글 &+' },
+      { id: 'two', name: 'tag', enabled: false, value: 'skip' },
+      { id: 'three', name: 'tag', enabled: true, value: 'end' },
+    ] }
+  assert.equal(getRequestBody(request), 'tag=%ED%95%9C+%EA%B8%80+%26%2B&tag=end')
+  assert.equal(getRequestBody({ ...request, bodyFormat: 'text' }), '  한 글\n&+  ')
+  assert.equal(getRequestBody({ ...request, bodyFormat: 'none' }), '')
+  const previous = copyPayload(request)
+  const edited = { ...request, textBody: 'current', urlencodedFields: request.urlencodedFields.map(field => ({ ...field, value: 'current' })) }
+  assert.deepEqual(applyPayload(edited, previous).urlencodedFields, request.urlencodedFields)
+  assert.equal(applyPayload(edited, previous).textBody, request.textBody)
+})

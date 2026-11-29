@@ -12,7 +12,7 @@ export function createApiDocumentSheet(request: SampleRequest): ExcelSheet {
   const cell = (text: unknown, heading = false): ExcelCell => ({ text, style: heading ? headingStyle : cellStyle })
   function section(title: string) { data.push([{ text: title, style: sectionStyle, colspan: 4 }]) }
   function info(label: string, value: string) { data.push([cell(label, true), { ...cell(value), colspan: 3 }]) }
-  function parameterTable(title: string, key: 'pathParams' | 'queryParams' | 'headers' | 'multipartFields') {
+  function parameterTable(title: string, key: 'pathParams' | 'queryParams' | 'headers' | 'multipartFields' | 'urlencodedFields') {
     section(title)
     data.push(['Parameter', 'Required', 'Type', 'Description'].map((text) => cell(text, true)))
     for (const field of request[key] ?? []) {
@@ -44,6 +44,8 @@ export function createApiDocumentSheet(request: SampleRequest): ExcelSheet {
   parameterTable('Request · Path params', 'pathParams')
   parameterTable('Request · Query params', 'queryParams')
   if (request.bodyFormat === 'multipart') { parameterTable('Request · Multipart Form', 'multipartFields') }
+  else if (request.bodyFormat === 'urlencoded') { parameterTable('Request · URL 인코딩 폼', 'urlencodedFields') }
+  else if (request.bodyFormat === 'text' || request.bodyFormat === 'none') { section(`Request · Body · ${request.bodyFormat === 'text' ? '텍스트' : '없음'}`) }
   else { bodyTable('Request · Body', request.schema?.body ?? []) }
   bodyTable('Response · Success', request.responseFields ?? [])
   for (const [title, example] of [['Request Example', request.documentation?.requestExample], ['Response Example · Success', request.documentation?.responseExample]]) {

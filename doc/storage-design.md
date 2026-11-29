@@ -79,19 +79,19 @@
 | `name`, `method`, `url` | API 이름·지원 HTTP 메서드·변수 치환 전 URL 원문 |
 | `request.path`, `query`, `headers` | 필드 ID·키·타입·필수 여부·설명 등의 API 공통 명세 |
 | `request.query[].arrayFormat` | `repeat` 또는 `comma`. 기본값은 명시적으로 `repeat` 저장 |
-| `request.body` | 본문 형식과 공통 구조. v1 구현 범위는 현재 UI의 `json`·`multipart` |
+| `request.body` | 본문 형식과 공통 구조. 형식은 `none`·`json`·`text`·`urlencoded`·`multipart` |
 | `response.success` | 성공 응답 필드 명세 |
 | `response.errors` | 오류 사례 ID·이름·상태 코드 문자열·설명·본문 예시 |
 | `documentation` | 일반 텍스트 설명·요청 예시·응답 예시 원문 |
 | `defaultPresetId` | 재열기 시 적용할 공유 기본 세트 ID |
 | `presets` | 순서가 있는 입력 세트 배열. 최소 한 세트 필요 |
 
-- 각 요청 필드에는 안정적인 ID를 부여한다. Path는 필수·사용 고정이며 Query·Headers·multipart는 중복 키와 행 순서를 보존한다.
+- 각 요청 필드에는 안정적인 ID를 부여한다. Path는 필수·사용 고정이며 Query·Headers·URL 인코딩 폼·multipart는 중복 키와 행 순서를 보존한다.
 - Body·성공 응답의 중첩 구조는 현재 `BodyField`의 `id`, `parentId`, `name`, `type`, `required`, `description` 관계를 유지한다. 부모 존재·순환·같은 부모의 중복 키를 검증한다.
 - 타입 표현은 현재 React의 `FieldType`을 기준으로 스키마에 열거한다. `file`은 multipart에만 허용한다.
 - 명세에는 실제 입력값·사용 여부를 중복 저장하지 않는다. 오류 응답의 본문 값과 문서 예시는 명세용 예시로 구분한다.
 - 상태 코드는 현재 UI와 같이 최대 3자리 문자열이며 400~599 범위 제한을 추가하지 않는다.
-- `text`, `urlencoded` 등 추가 본문 형식과 인증·테스트 명세는 해당 기능 도입 전에 포맷에 정의한다. 기존 저장기가 알 수 없는 값을 임의로 변환하지 않는다.
+- 기존 v1 JSON·Multipart 문서는 추가 필드 없이 읽을 수 있다. 새 형식이나 추가 필드가 저장된 문서는 확장된 포맷을 읽을 수 있는 앱이 필요하다.
 
 ### 3.3 입력 세트
 
@@ -239,7 +239,7 @@ node doc/validate-storage.mjs
 - UUID는 소문자 8-4-4-4-12 형식, 버전 1~8·RFC variant 비트를 허용한다. 새 데이터는 `crypto.randomUUID()`의 v4를 사용한다. 최상위 문서·컬렉션·폴더 ID는 공간 전체에서, API 내부 필드·세트·오류 사례 ID는 해당 API 안에서 고유하다. 환경 변수 ID는 해당 환경 안에서 고유하다. 같은 이름·중복 키의 허용 여부와 ID 고유성은 별개다.
 - 이름은 공백만으로 구성될 수 없다. 같은 위치의 컬렉션·폴더·API 이름, 같은 API의 세트 이름, 환경 이름은 앞뒤 공백과 대소문자를 무시해 중복 검사한다. 환경 변수 키는 대소문자를 구분하며 비활성 변수를 포함해 중복을 거부한다.
 - Path 명세는 `required: true`이며 값 맵에서 사용 해제할 수 없다. Query의 `arrayFormat`은 스칼라 필드에도 `repeat`를 명시하되 배열일 때만 사용한다.
-- `request.body`에는 `format`, `json`, `multipart`가 항상 존재한다. `json`은 중첩 필드 배열, `multipart`는 multipart 명세 배열이다. 두 형식의 명세와 편집값을 각각 보존하고 `format`으로 실행 대상을 선택한다.
+- `request.body`에는 `format`, `json`, `multipart`가 항상 존재하며 `urlencoded`는 선택 사항이다. JSON은 중첩 필드 배열이고 두 폼의 명세는 순서가 있는 필드 배열이다. 형식을 바꿔도 다른 형식의 명세와 편집값은 보존한다. GET·HEAD에서는 선택 형식과 관계없이 본문을 전송하지 않는다.
 - Body·성공 응답 구조는 빈 배열 또는 첫 항목이 `name: "$"`, `parentId: null`인 유일한 루트를 가진 필드 배열이다. 객체 아래 키만 같은 부모 안에서 고유해야 하며, 배열 자식은 배열 내 표시 순서로 조립한다. `object array`의 자식은 `object`만 허용한다. 스칼라·단일 타입 배열에는 자식 필드를 두지 않는다.
 - 오류 응답 `status`는 현재 UI와 일치하게 최대 3문자 문자열이며 빈 값도 허용한다. 오류 사례 예시 편집값이므로 400~599 범위 검사를 하지 않으며 실제 HTTP 응답 코드 검증과 구분한다.
 
@@ -250,6 +250,8 @@ node doc/validate-storage.mjs
 | 세트 `values.path/query/headers` | `{ "enabled": true, "value": "입력 원문" }` 또는 `{ "enabled": true, "secretRef": "비밀 참조 UUID" }` |
 | 세트 `values.body.fields` | 스칼라·단일 타입 배열 필드 ID에 대응하는 문자열 또는 `{ "secretRef": "비밀 참조 UUID" }`. 컨테이너 값은 저장하지 않음 |
 | 세트 `values.body.enabled` | 루트·컨테이너·스칼라 필드 ID에 대응하는 boolean |
+| 세트 `values.text` | 선택 사항. 공유 가능한 텍스트 원문 |
+| 세트 `values.urlencoded` | 선택 사항. 일반 세트 셀과 같은 `enabled` + `value` 또는 `secretRef` |
 | 세트 `values.multipart`의 텍스트 행 | 일반 세트 셀과 같은 `enabled` + `value` 또는 `secretRef` |
 | 세트 `values.multipart`의 파일 행 | `{ "enabled": true }`만 허용. 값·파일명·선택 ID·경로·파일 객체를 저장하지 않음 |
 | 환경 변수 | `id`, `name`, `enabled`와 `value` 또는 `secretRef` 중 정확히 하나 |

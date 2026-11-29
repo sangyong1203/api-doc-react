@@ -1025,7 +1025,7 @@
             "body",
             "format"
           ],
-          "value": "text"
+          "value": "xml"
         }
       ]
     },

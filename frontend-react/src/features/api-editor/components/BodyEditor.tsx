@@ -9,13 +9,22 @@ import { TabsContent } from '@/components/ui/tabs'
 import { ViewTabs } from '@/components/ViewTabs'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog'
-import type { BodyField, FieldType, SampleRequest } from '@/features/workspace/types'
+import type { BodyField, FieldType, RequestBodyFormat, SampleRequest } from '@/features/workspace/types'
 import { FIELD_TYPES, addBodyField, fieldPlaceholder, changeBodyFieldType, hasChildFields, getRequestBody, importBody, serializeBody, validateStructure } from '../requestSchema'
 
 const JsonEditor = lazy(() => import('./JsonEditor').then((module) => ({ default: module.JsonEditor })))
+const BODY_FORMAT_OPTIONS = {
+  none: { label: '없음', description: '본문을 보내지 않음' },
+  json: { label: 'JSON', description: 'application/json' },
+  text: { label: '텍스트', description: '기본 text/plain · XML 등 원문 입력 가능' },
+  urlencoded: { label: 'URL 인코딩 폼', description: 'application/x-www-form-urlencoded' },
+  multipart: { label: 'Multipart 폼', description: 'multipart/form-data' },
+} satisfies Record<RequestBodyFormat, { label: string; description: string }>
 type Props = { request: SampleRequest; onChange: (request: SampleRequest) => void; schemaOnly?: boolean; hideToolbar?: boolean }
 
 export function BodyEditor({ request, onChange, schemaOnly = false, hideToolbar = false }: Props) {
+  const format = schemaOnly ? 'json' : request.bodyFormat ?? 'json'
+  const formFieldKey = format === 'urlencoded' ? 'urlencodedFields' : 'multipartFields'
   const [error, setError] = useState('')
   const [collapsed, setCollapsed] = useState<string[]>([])
   const [deleting, setDeleting] = useState<string[] | null>(null)
@@ -35,7 +44,7 @@ export function BodyEditor({ request, onChange, schemaOnly = false, hideToolbar 
     return false
   }
   let bodyError = schemaOnly ? validateStructure(fields) ?? '' : ''
-  if (!schemaOnly) {
+  if (!schemaOnly && format === 'json') {
     try { const body = getRequestBody(request); if (body.trim()) { JSON.parse(body) } } catch (cause) { bodyError = cause instanceof Error ? cause.message : '본문을 확인하세요.' }
   }
 
@@ -96,18 +105,31 @@ export function BodyEditor({ request, onChange, schemaOnly = false, hideToolbar 
   if (root && rootContainer) { visit(root.id, 0) } else { visit(null, 0) }
 
   return <ViewTabs variant="button" className={`body-editor flex min-h-0 flex-1 flex-col gap-2 ${hideToolbar ? '[&>.view-tabs-heading]:hidden' : ''}`} value={view} onValueChange={(next) => changeView(next as 'fields' | 'json')}
-    label="본문 편집 방식" items={!schemaOnly && request.bodyFormat !== 'multipart' ? [{ value: 'fields', label: '필드 편집' }, { value: 'json', label: 'JSON' }] : []}
+    label="본문 편집 방식" items={!schemaOnly && format === 'json' ? [{ value: 'fields', label: '필드 편집' }, { value: 'json', label: 'JSON' }] : []}
     toolbar={hideToolbar ? undefined : <>
-        {!schemaOnly && <Select value={request.bodyFormat ?? 'json'} onValueChange={(format) => { setError(''); onChange({ ...request, bodyFormat: format as 'json' | 'multipart' }) }}>
-          <SelectTrigger className="body-format-select w-40" aria-label="본문 형식"><SelectValue /></SelectTrigger>
-          <SelectContent><SelectItem value="json">JSON</SelectItem><SelectItem value="multipart">Multipart Form</SelectItem></SelectContent>
+        {!schemaOnly && <Select value={format} onValueChange={(value) => { setError(''); onChange({ ...request, bodyFormat: value as RequestBodyFormat }) }}>
+          <SelectTrigger className="body-format-select w-40" aria-label="본문 형식"><SelectValue>{BODY_FORMAT_OPTIONS[format].label}</SelectValue></SelectTrigger>
+          <SelectContent>
+            {Object.entries(BODY_FORMAT_OPTIONS).map(([value, { label, description }]) => (
+              <SelectItem key={value} value={value} textValue={label}>
+                <span className="body-format-option grid gap-0.5">
+                  <span className="body-format-option-label">{label}</span>
+                  <span className="body-format-option-description break-all text-xs text-muted-foreground">{description}</span>
+                </span>
+              </SelectItem>
+            ))}
+          </SelectContent>
         </Select>}
-        {!schemaOnly && request.bodyFormat === 'multipart'
-          ? <Button className="body-add-field" variant="ghost" size="sm" onClick={() => onChange({ ...request, multipartFields: [...request.multipartFields ?? [], { id: crypto.randomUUID(), name: '', enabled: true, value: '' }] })}><Plus />필드 추가</Button>
-          : view === 'fields' && root && rootContainer && <Button className="body-add-field" variant="ghost" size="sm" onClick={() => add(root)}><Plus />{root.type === 'array' ? '항목 추가' : '필드 추가'}</Button>}
+        {format === 'multipart' || format === 'urlencoded'
+          ? <Button className="body-add-field" variant="ghost" size="sm" onClick={() => onChange({ ...request, [formFieldKey]: [...request[formFieldKey] ?? [], { id: crypto.randomUUID(), name: '', enabled: true, value: '' }] })}><Plus />필드 추가</Button>
+          : format === 'json' && view === 'fields' && root && rootContainer && <Button className="body-add-field" variant="ghost" size="sm" onClick={() => add(root)}><Plus />{root.type === 'array' ? '항목 추가' : '필드 추가'}</Button>}
     </>}>
 
-    {!schemaOnly && request.bodyFormat === 'multipart' ? <MultipartEditor request={request} onChange={onChange} /> : <>
+    {!schemaOnly && format !== 'none' && (request.method === 'GET' || request.method === 'HEAD') && <p className="body-method-notice text-xs text-muted-foreground">GET·HEAD에서는 본문을 보내지 않습니다. 입력은 저장할 수 있습니다.</p>}
+    {format === 'multipart' || format === 'urlencoded' ? <MultipartEditor request={request} onChange={onChange} urlencoded={format === 'urlencoded'} />
+      : format === 'none' ? <p className="body-empty text-sm text-muted-foreground">본문을 사용하지 않습니다.</p>
+      : format === 'text' ? <textarea className="body-text-input min-h-32 flex-1 resize-none rounded-md border bg-transparent p-3 font-mono text-sm" aria-label="요청 텍스트 본문"
+        value={request.textBody ?? ''} onChange={event => onChange({ ...request, textBody: event.target.value })} /> : <>
     {(error || (bodyError && !bodyError.endsWith(': 필수값을 입력하세요.'))) && <p className="body-editor-error text-sm text-error" role="alert">{error || bodyError}</p>}
     <TabsContent className="body-editor-content min-h-0 flex-1 overflow-auto" value={view} aria-label={schemaOnly ? '응답 필드 명세' : undefined}>
       {view === 'json' ? <Suspense fallback={<p>편집기 준비 중…</p>}><JsonEditor initialValue={request.body} label="요청 JSON 본문" onChange={(body) => { setError(''); onChange({ ...request, body }) }} /></Suspense> :

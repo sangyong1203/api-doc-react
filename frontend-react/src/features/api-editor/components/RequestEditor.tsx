@@ -251,7 +251,11 @@ export function RequestEditor({ request, onChange, payloadPicker, documentationE
   const sections = [
     { value: 'path', label: 'Path', hasData: request.pathParams.some((field) => field.enabled && field.name.trim()) },
     { value: 'query', label: 'Query', hasData: request.queryParams.some((field) => field.enabled && field.name.trim()) },
-    { value: 'body', label: 'Body', hasData: request.bodyFormat === 'multipart' ? Boolean(request.multipartFields?.some((field) => field.enabled && field.name.trim())) : Boolean(request.body.trim()) || Boolean(request.schema?.body.length) },
+    { value: 'body', label: 'Body', hasData: request.bodyFormat === 'none' ? false
+      : request.bodyFormat === 'text' ? Boolean(request.textBody)
+      : request.bodyFormat === 'urlencoded' || request.bodyFormat === 'multipart'
+        ? Boolean((request.bodyFormat === 'urlencoded' ? request.urlencodedFields : request.multipartFields)?.some(field => field.enabled && field.name.trim()))
+        : Boolean(request.body.trim()) || Boolean(request.schema?.body.length) },
     { value: 'headers', label: 'Headers', hasData: request.headers.some((field) => field.enabled && field.name.trim()) },
     { value: 'response', label: 'Response', hasData: Boolean(request.responseFields?.length) || request.errorResponses.length > 0 },
     { value: 'documentation', label: 'Docs', hasData: Boolean(request.documentation && Object.values(request.documentation).some((value) => value.trim())) },

@@ -251,6 +251,15 @@ export function withDefaultBodyView(request: SampleRequest): SampleRequest {
 }
 
 export function getRequestBody(request: SampleRequest): string {
+  if (request.bodyFormat === 'none') { return '' }
+  if (request.bodyFormat === 'text') { return request.textBody ?? '' }
+  if (request.bodyFormat === 'urlencoded') {
+    const form = new URLSearchParams()
+    for (const field of request.urlencodedFields ?? []) {
+      if (field.enabled && field.name.trim()) { form.append(field.name, field.value) }
+    }
+    return form.toString()
+  }
   if (request.bodyFormat === 'multipart') { return describeMultipart(request) }
   if (request.bodyView === 'fields') { return serializeBody(request.schema?.body ?? [], request.bodyValues ?? {}, request.bodyEnabled) }
   // JSON 원문은 모든 값을 유지하고 실행용 본문에만 사용 여부를 적용합니다.
@@ -290,6 +299,16 @@ export function validateRequest(request: SampleRequest): string | null {
     }
   }
   if (request.bodyFormat === 'multipart') { return validateMultipart(request) }
+  if (request.bodyFormat === 'none' || request.bodyFormat === 'text') { return null }
+  if (request.bodyFormat === 'urlencoded') {
+    for (const field of request.urlencodedFields ?? []) {
+      if (!field.enabled) { continue }
+      if (!field.name.trim()) { return '사용 중인 URL 인코딩 폼의 키를 입력하세요.' }
+      const error = fieldValueError(field.value, request.schema?.fields[field.id] ?? DEFAULT_SPEC)
+      if (error) { return `${field.name}: ${error}` }
+    }
+    return null
+  }
   try {
     const body = getRequestBody(request)
     if (body.trim()) { JSON.parse(body) }

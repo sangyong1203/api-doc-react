@@ -34,7 +34,7 @@ export function decodeFolderWorkspace(connection: WorkspaceConnection, snapshot:
   const presetsByApi: Record<string, PayloadPreset[]> = {}, defaultPresets: Record<string, string> = {}
   const requests = order.map(id => {
     const api = apis.get(id)!
-    const fields = Object.fromEntries([...api.request.path, ...api.request.query, ...api.request.headers, ...api.request.body.multipart]
+    const fields = Object.fromEntries([...api.request.path, ...api.request.query, ...api.request.headers, ...api.request.body.multipart, ...(api.request.body.urlencoded ?? [])]
       .map(field => [field.id, { type: field.type, required: field.required, description: field.description, queryArrayFormat: field.arrayFormat }]))
     presetsByApi[id] = api.presets.map(preset => {
       const bodyValues = Object.fromEntries(Object.entries(preset.values.body.fields).map(([id, value]) => {
@@ -44,6 +44,7 @@ export function decodeFolderWorkspace(connection: WorkspaceConnection, snapshot:
       return { id: preset.id, name: preset.name, description: preset.description, values: {
         pathParams: rows(api.request.path, preset.values.path), queryParams: rows(api.request.query, preset.values.query), headers: rows(api.request.headers, preset.values.headers),
         body: '', bodyView: 'fields', bodyValues, bodyEnabled: preset.values.body.enabled, multipartFields: rows(api.request.body.multipart, preset.values.multipart),
+        textBody: preset.values.text, urlencodedFields: api.request.body.urlencoded && rows(api.request.body.urlencoded, preset.values.urlencoded ?? {}),
       } }
     })
     defaultPresets[id] = api.defaultPresetId
@@ -55,6 +56,7 @@ export function decodeFolderWorkspace(connection: WorkspaceConnection, snapshot:
       headers: rows(api.request.headers, api.presets.find(p => p.id === selected.id)!.values.headers),
       multipartFields: rows(api.request.body.multipart, api.presets.find(p => p.id === selected.id)!.values.multipart),
       body: '', bodyFormat: api.request.body.format, bodyValues: selected.values.bodyValues, bodyEnabled: selected.values.bodyEnabled,
+      textBody: selected.values.textBody, urlencodedFields: api.request.body.urlencoded && rows(api.request.body.urlencoded, api.presets.find(p => p.id === selected.id)!.values.urlencoded ?? {}),
       schema: { fields, body: api.request.body.json }, responseFields: api.response.success, errorResponses: api.response.errors.map(error => ({ ...error, fields: error.fields.map(field => ({ ...field })) })),
     } satisfies SampleRequest
   })
@@ -96,13 +98,18 @@ export function encodeApiEdit(snapshot: WorkspaceSnapshot, request: SampleReques
   const allowed = (values: SharedValues): SharedValues => {
     const pick = <T,>(map: Record<string, T>, ids: string[]) => Object.fromEntries(Object.entries(map).filter(([id]) => ids.includes(id)))
     return { path: pick(values.path, request.pathParams.map(row => row.id)), query: pick(values.query, request.queryParams.map(row => row.id)), headers: pick(values.headers, request.headers.map(row => row.id)),
-      body: { fields: pick(values.body.fields, body.map(field => field.id)), enabled: pick(values.body.enabled, body.map(field => field.id)) }, multipart: pick(values.multipart, (request.multipartFields ?? []).map(row => row.id)) }
+      body: { fields: pick(values.body.fields, body.map(field => field.id)), enabled: pick(values.body.enabled, body.map(field => field.id)) }, multipart: pick(values.multipart, (request.multipartFields ?? []).map(row => row.id)),
+      ...(values.text === undefined ? {} : { text: values.text }),
+      ...(values.urlencoded === undefined ? {} : { urlencoded: pick(values.urlencoded, (request.urlencodedFields ?? []).map(row => row.id)) }) }
   }
   const values: SharedValues = { path: rows('Path', request.pathParams, selected.values.path), query: rows('Query', request.queryParams, selected.values.query), headers: rows('Headers', request.headers, selected.values.headers),
-    body: { fields: bodyFields, enabled: Object.fromEntries(Object.entries(request.bodyEnabled ?? {}).filter(([id]) => body.some(field => field.id === id))) }, multipart: rows('Multipart', request.multipartFields ?? [], selected.values.multipart, true) }
+    body: { fields: bodyFields, enabled: Object.fromEntries(Object.entries(request.bodyEnabled ?? {}).filter(([id]) => body.some(field => field.id === id))) }, multipart: rows('Multipart', request.multipartFields ?? [], selected.values.multipart, true),
+    ...(request.textBody === undefined ? {} : { text: request.textBody }),
+    ...(request.urlencodedFields === undefined ? {} : { urlencoded: rows('URL 인코딩 폼', request.urlencodedFields, selected.values.urlencoded ?? {}) }) }
   return { formatVersion: 1, id: api.id, name: api.name, method: request.method, url: request.url,
     request: { path: request.pathParams.map(row => spec(row, false, true)), query: request.queryParams.map(row => spec(row, true)), headers: request.headers.map(row => spec(row)),
-      body: { format: request.bodyFormat ?? 'json', json: body.map(({ id, name, type, required, description, parentId }) => ({ id, name, type, required, description, parentId })), multipart: (request.multipartFields ?? []).map(row => spec(row)) } },
+      body: { format: request.bodyFormat ?? 'json', json: body.map(({ id, name, type, required, description, parentId }) => ({ id, name, type, required, description, parentId })), multipart: (request.multipartFields ?? []).map(row => spec(row)),
+        ...(request.urlencodedFields === undefined ? {} : { urlencoded: request.urlencodedFields.map(row => spec(row)) }) } },
     response: { success: (request.responseFields ?? []).map(({ id, name, type, required, description, parentId }) => ({ id, name, type, required, description, parentId })),
       errors: request.errorResponses.map(({ id, name, status, description, fields }) => ({ id, name, status, description, fields: fields.map(({ id, name, enabled, value }) => ({ id, name, enabled, value })) })) },
     documentation: { description: request.documentation?.description ?? '', requestExample: request.documentation?.requestExample ?? '', responseExample: request.documentation?.responseExample ?? '' },
@@ -121,9 +128,11 @@ export function decodeHistoryRequest(connection: WorkspaceConnection, snapshot: 
     selectedPreset: Pick<SharedApi['presets'][number], 'id' | 'name' | 'values'>
   }
   const values = history.selectedPreset.values
-  for (const section of ['path', 'query', 'headers', 'multipart'] as const) {
-    for (const [id, cell] of Object.entries(current.values[section])) {
-      if (cell.secretRef && values[section][id]) { values[section][id] = { enabled: values[section][id].enabled, secretRef: cell.secretRef } }
+  for (const section of ['path', 'query', 'headers', 'multipart', 'urlencoded'] as const) {
+    const historical = values[section]
+    if (!historical) { continue }
+    for (const [id, cell] of Object.entries(current.values[section] ?? {})) {
+      if (cell.secretRef && historical[id]) { historical[id] = { enabled: historical[id].enabled, secretRef: cell.secretRef } }
     }
   }
   for (const [id, value] of Object.entries(current.values.body.fields)) {

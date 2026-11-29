@@ -74,11 +74,13 @@ export type SharedValues = {
   path: Record<string, SharedCell>; query: Record<string, SharedCell>; headers: Record<string, SharedCell>
   body: { fields: Record<string, string | { secretRef: string }>; enabled: Record<string, boolean> }
   multipart: Record<string, SharedCell>
+  text?: string
+  urlencoded?: Record<string, SharedCell>
 }
 export type SharedField = { id: string; name: string; type: import('../features/workspace/types.js').FieldType; required: boolean; description: string; arrayFormat?: 'repeat' | 'comma' }
 export type SharedApi = {
   formatVersion: 1; id: string; name: string; method: import('../features/workspace/types.js').HttpMethod; url: string
-  request: { path: SharedField[]; query: SharedField[]; headers: SharedField[]; body: { format: 'json' | 'multipart'; json: import('../features/workspace/types.js').BodyField[]; multipart: SharedField[] } }
+  request: { path: SharedField[]; query: SharedField[]; headers: SharedField[]; body: { format: import('../features/workspace/types.js').RequestBodyFormat; json: import('../features/workspace/types.js').BodyField[]; multipart: SharedField[]; urlencoded?: SharedField[] } }
   response: { success: import('../features/workspace/types.js').BodyField[]; errors: import('../features/workspace/types.js').ErrorResponseExample[] }
   documentation: { description: string; requestExample: string; responseExample: string }
   defaultPresetId: string

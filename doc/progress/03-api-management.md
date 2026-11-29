@@ -24,7 +24,14 @@
 - 현재: 요청 편집기의 메서드·URL·Path·Query·Headers를 기존 API 파일 저장 흐름으로 반영.
 - 검증: macOS 개발 Electron의 [화면 회귀 검사](../../frontend-react/electron/workspace-smoke.mjs)에서 편집·저장 후 실제 JSON과 화면 재실행·폴더 재열기 결과를 대조. 같은 이름의 Query·Header 행이 각각 남고 순서·활성 여부·비활성 행의 값이 유지됨을 확인. 네이티브 폴더 선택 응답은 대체함.
 
-## 03.04~03.05
+## 03.04 본문 형식 편집
+
+상태: **완료**
+
+- 현재: 없음·JSON·텍스트·URL 인코딩 폼·Multipart 편집 및 파일 저장. 본문 형식과 필드 구조는 API 공통, 값과 활성 여부는 세트별로 보관. GET·HEAD에서 본문 값을 저장할 수 있고 실행 시 본문은 제외.
+- 검증: macOS 개발 Electron의 [화면 회귀 검사](../../frontend-react/electron/workspace-smoke.mjs)에서 다섯 형식 저장·재열기, GET·HEAD 편집값 보존, 텍스트 원문, 폼 중복 키와 활성 여부, Multipart 파일 실체·파일명 제외 확인. 구형 JSON·Multipart 파일은 기존 회귀 사례로 검증. 실제 HTTP 전송은 05 단계에서 검증.
+
+## 03.05
 
 상태: **미착수**
 

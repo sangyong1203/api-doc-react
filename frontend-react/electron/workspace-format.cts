@@ -152,8 +152,10 @@ export function validateApiEdit(snapshot: WorkspaceSnapshot, json: string, apiId
     || !before.presets.some(preset => preset.id === selectedPresetId)) { throw new WorkspaceError('INVALID_REQUEST') }
   const pick = <T,>(map: Record<string, T>, ids: string[]) => Object.fromEntries(Object.entries(map).filter(([id]) => ids.includes(id)))
   const prune = (values: SharedValues): SharedValues => ({ path: pick(values.path, after.request.path.map(field => field.id)), query: pick(values.query, after.request.query.map(field => field.id)), headers: pick(values.headers, after.request.headers.map(field => field.id)),
-    body: { fields: pick(values.body.fields, after.request.body.json.map(field => field.id)), enabled: pick(values.body.enabled, after.request.body.json.map(field => field.id)) }, multipart: pick(values.multipart, after.request.body.multipart.map(field => field.id)) })
-  const cells = (values: SharedValues) => Object.entries({ ...values.path, ...values.query, ...values.headers, ...values.body.fields, ...values.multipart })
+    body: { fields: pick(values.body.fields, after.request.body.json.map(field => field.id)), enabled: pick(values.body.enabled, after.request.body.json.map(field => field.id)) }, multipart: pick(values.multipart, after.request.body.multipart.map(field => field.id)),
+    ...(values.text === undefined ? {} : { text: values.text }),
+    ...(values.urlencoded === undefined ? {} : { urlencoded: pick(values.urlencoded, (after.request.body.urlencoded ?? []).map(field => field.id)) }) })
+  const cells = (values: SharedValues) => Object.entries({ ...values.path, ...values.query, ...values.headers, ...values.body.fields, ...values.multipart, ...values.urlencoded })
   for (const preset of after.presets) {
     const old = before.presets.find(old => old.id === preset.id)!
     if (preset.id !== selectedPresetId && !same(preset.values, prune(old.values))) { throw new WorkspaceError('INVALID_REQUEST') }

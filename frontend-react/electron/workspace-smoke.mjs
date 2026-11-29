@@ -39,7 +39,7 @@ async function click(selector) {
   await delay(100)
 }
 async function input(selector, value) {
-  assert.equal(await renderer.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return false;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));return true})()`), true)
+  assert.equal(await renderer.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return false;const prototype=e instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));return true})()`), true)
   await delay(100)
 }
 async function openFolder(choice) {
@@ -218,7 +218,7 @@ try {
     await click(trigger)
     await wait("Boolean(document.querySelector('[role=\"listbox\"] [role=\"option\"]'))")
     const index = await renderer.evaluate(`(() => {
-      const option = Array.from(document.querySelectorAll('[role="option"]')).find(item => item.textContent.trim() === ${JSON.stringify(label)})
+      const option = Array.from(document.querySelectorAll('[role="option"]')).find(item => (item.querySelector('.body-format-option-label') ?? item).textContent.trim() === ${JSON.stringify(label)})
       return option ? Array.from(option.parentElement.children).indexOf(option) + 1 : 0
     })()`)
     assert.ok(index, `${label}: ${await renderer.evaluate("Array.from(document.querySelectorAll('[role=option]')).map(item => item.textContent).join(', ')")}`)
@@ -318,6 +318,75 @@ try {
     }
   }
   console.log('Request editor UI passed: method, URL, path, duplicate query/headers, order and enabled values after reopen.')
+  await click(sectionButton('body'))
+  const formatTrigger = `${visible} .body-format-select`
+  async function saveBody(expectedFormat) {
+    await click(`${visible} .request-save`)
+    await wait(`document.querySelector('${visible} .request-validation-error')?.textContent === '저장했습니다.'`)
+    const saved = JSON.parse(await readFile(newFile, 'utf8'))
+    assert.equal(saved.request.body.format, expectedFormat)
+    return { saved, values: saved.presets.find(preset => preset.id === saved.defaultPresetId).values }
+  }
+  await click(`${visible} .body-editor .view-tabs-trigger[id$="-trigger-json"]`)
+  const jsonBody = `${visible} [aria-label="요청 JSON 본문"]`
+  await wait(`Boolean(document.querySelector(${JSON.stringify(jsonBody)}))`)
+  await click(jsonBody)
+  await renderer.send('Input.insertText', { text: '{"code":42}' })
+  const savedJson = await saveBody('json')
+  const jsonField = savedJson.saved.request.body.json.find(field => field.name === 'code')
+  assert.equal(savedJson.values.body.fields[jsonField.id], '42')
+  await selectOption(formatTrigger, '텍스트')
+  const plainText = '  첫 줄\n두 번째 줄 + &  '
+  await input(`${visible} .body-text-input`, plainText)
+  for (const method of ['GET', 'HEAD']) {
+    await selectOption(`${visible} .method-select`, method)
+    await wait(`Boolean(document.querySelector('${visible} .body-method-notice'))`)
+    const stored = await saveBody('text')
+    assert.equal(stored.saved.method, method)
+    assert.equal(stored.values.text, plainText)
+  }
+  await selectOption(`${visible} .method-select`, 'PUT')
+  await selectOption(formatTrigger, 'URL 인코딩 폼')
+  for (const [index, value] of ['한 글 &+', 'second'].entries()) {
+    await click(`${visible} .body-add-field`)
+    await input(`${visible} [aria-label="URL 인코딩 폼 ${index + 1}행 키"]`, 'tag')
+    await input(`${visible} [aria-label="URL 인코딩 폼 ${index + 1}행 값"]`, value)
+  }
+  await click(`${visible} [aria-label="URL 인코딩 폼 2행 사용"]`)
+  const savedForm = await saveBody('urlencoded')
+  assert.deepEqual(savedForm.saved.request.body.urlencoded.map(field => [field.name, savedForm.values.urlencoded[field.id]]),
+    [['tag', { enabled: true, value: '한 글 &+' }], ['tag', { enabled: false, value: 'second' }]])
+  await selectOption(formatTrigger, 'Multipart 폼')
+  await click(`${visible} .body-add-field`)
+  await input(`${visible} [aria-label="Multipart 1행 키"]`, 'attachment')
+  await selectOption(`${visible} [aria-label="Multipart 1행 타입"]`, 'file')
+  const { root: domRoot } = await renderer.send('DOM.getDocument', {})
+  const { nodeId: fileInput } = await renderer.send('DOM.querySelector', { nodeId: domRoot.nodeId, selector: `${visible} .multipart-file-input` })
+  assert.ok(fileInput)
+  await renderer.send('DOM.setFileInputFiles', { nodeId: fileInput, files: [apiFile] })
+  await wait(`document.querySelector('${visible} .multipart-file-name')?.textContent === ${JSON.stringify(path.basename(apiFile))}`)
+  const storedMultipart = await saveBody('multipart')
+  assert.deepEqual(Object.values(storedMultipart.values.multipart), [{ enabled: true }])
+  assert.ok(!(await readFile(newFile, 'utf8')).includes(path.basename(apiFile)))
+  await selectOption(formatTrigger, '없음')
+  await saveBody('none')
+  await renderer.send('Page.reload')
+  await wait(`document.querySelector('${visible} .workspace-storage-badge')?.textContent === '샘플 · 메모리'`)
+  await openFolder(folder)
+  await click(`${visible} .collection-api-row:has(button[aria-label="이름 바꾼 파일 API 메뉴"]) .collection-request`)
+  await click(sectionButton('body'))
+  await wait(`document.querySelector('${formatTrigger}')?.textContent === '없음'`)
+  await selectOption(formatTrigger, '텍스트')
+  assert.equal(await renderer.evaluate(`document.querySelector('${visible} .body-text-input').value`), plainText)
+  await selectOption(formatTrigger, 'URL 인코딩 폼')
+  assert.equal(await renderer.evaluate(`document.querySelector('${visible} [aria-label="URL 인코딩 폼 1행 값"]').value`), '한 글 &+')
+  assert.equal(await renderer.evaluate(`document.querySelector('${visible} [aria-label="URL 인코딩 폼 2행 사용"]').getAttribute('aria-checked')`), 'false')
+  await selectOption(formatTrigger, 'Multipart 폼')
+  assert.equal(await renderer.evaluate(`document.querySelector('${visible} .multipart-file-name').textContent`), '선택한 파일 없음')
+  await selectOption(formatTrigger, 'JSON')
+  await click(`${visible} .body-editor .view-tabs-trigger[id$="-trigger-json"]`)
+  await wait(`document.querySelector(${JSON.stringify(jsonBody)})?.textContent.includes('"code": 42')`)
+  console.log('Body editor UI passed: five formats, GET/HEAD persistence, values after reopen, attachment excluded.')
   await menu('이름 바꾼 파일 API', '삭제')
   await click('.collection-delete-dialog .collection-dialog-actions button:last-child')
   await wait("!document.querySelector('.collection-delete-dialog')")

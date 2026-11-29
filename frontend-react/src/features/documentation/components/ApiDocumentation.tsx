@@ -38,7 +38,7 @@ function Specification({ title, rows }: { title: string; rows: DocumentationRow[
 
 export function ApiDocumentation({ request }: { request: SampleRequest }) {
   const document = request.documentation ?? { description: '', requestExample: '', responseExample: '' }
-  function parameterRows(key: 'pathParams' | 'queryParams' | 'headers' | 'multipartFields'): DocumentationRow[] {
+  function parameterRows(key: 'pathParams' | 'queryParams' | 'headers' | 'multipartFields' | 'urlencodedFields'): DocumentationRow[] {
     return (request[key] ?? []).map((field) => ({ ...DEFAULT_SPEC, ...request.schema?.fields[field.id], id: field.id, name: field.name, depth: 0, ...(key === 'pathParams' ? { required: true } : {}) }))
   }
   return <Card className="api-documentation min-h-0 flex-1 overflow-hidden">
@@ -49,7 +49,15 @@ export function ApiDocumentation({ request }: { request: SampleRequest }) {
           <header className="space-y-3"><h2 className="text-xl font-semibold">{request.name}</h2><div className="flex flex-wrap items-center gap-2"><HttpMethodBadge method={request.method} /><code className="break-all">{request.url}</code></div><p className="text-xs text-muted-foreground">작성 중인 API 문서 미리보기 · 변수 치환 전 주소 · 필수 Y / 선택 N</p></header>
           <section className="space-y-2"><h3 className="font-semibold">설명</h3>{document.description.trim() ? <p className="document-description whitespace-pre-wrap break-words">{document.description}</p> : <p className="text-muted-foreground">요청 편집기의 문서 탭에서 API 설명을 입력하세요.</p>}</section>
           <Specification title="Headers" rows={parameterRows('headers')} />
-          <section className="space-y-4"><h2 className="border-b pb-2 text-lg font-semibold">Request · 요청 명세</h2><Specification title="Path params" rows={parameterRows('pathParams')} /><Specification title="Query params" rows={parameterRows('queryParams')} /><Specification title={`Body · ${request.bodyFormat === 'multipart' ? 'Multipart Form' : 'JSON'}`} rows={request.bodyFormat === 'multipart' ? parameterRows('multipartFields') : bodyRows(request.schema?.body ?? [])} /></section>
+          <section className="space-y-4">
+            <h2 className="border-b pb-2 text-lg font-semibold">Request · 요청 명세</h2>
+            <Specification title="Path params" rows={parameterRows('pathParams')} />
+            <Specification title="Query params" rows={parameterRows('queryParams')} />
+            {request.bodyFormat === 'multipart' ? <Specification title="Body · Multipart Form" rows={parameterRows('multipartFields')} />
+              : request.bodyFormat === 'urlencoded' ? <Specification title="Body · URL 인코딩 폼" rows={parameterRows('urlencodedFields')} />
+              : request.bodyFormat === 'text' || request.bodyFormat === 'none' ? <h3 className="font-medium">Body · {request.bodyFormat === 'text' ? '텍스트' : '없음'}</h3>
+              : <Specification title="Body · JSON" rows={bodyRows(request.schema?.body ?? [])} />}
+          </section>
           <section className="space-y-4"><h2 className="border-b pb-2 text-lg font-semibold">Response · 응답 명세</h2><Specification title="Success · 성공 응답 명세" rows={bodyRows(request.responseFields ?? [])} />
             {request.errorResponses.length > 0 && <section className="space-y-3"><h3 className="font-medium">Error · 오류 응답 예시</h3>{request.errorResponses.map((example) => <section key={example.id} className="space-y-2 rounded-md border p-3"><h3 className="font-medium">{example.status} · {example.name || '오류 응답'}</h3><p className="whitespace-pre-wrap">{example.description}</p><pre className="overflow-auto text-xs">{example.fields.map((field) => `${field.name}: ${field.value}`).join('\n')}</pre></section>)}</section>}
           </section>

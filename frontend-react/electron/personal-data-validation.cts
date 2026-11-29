@@ -2,7 +2,7 @@ import { PersonalDatabaseError } from './personal-database-contract.cjs'
 
 export type JsonObject = Record<string, unknown>
 export type Field = { id: string; name: string; type: string; required: boolean; description: string; parentId?: string | null; arrayFormat?: string }
-export type RequestSpec = { path: Field[]; query: Field[]; headers: Field[]; body: { format: string; json: Field[]; multipart: Field[] } }
+export type RequestSpec = { path: Field[]; query: Field[]; headers: Field[]; body: { format: string; json: Field[]; multipart: Field[]; urlencoded: Field[] } }
 export type CommonSpec = { method: string; url: string; request: RequestSpec; response: JsonObject; documentation: JsonObject }
 export const PERSONAL_LIMITS = { preferences: 256 * 1024, record: 8 * 1024 * 1024, drafts: 128 * 1024 * 1024, history: 512 * 1024 * 1024 }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -143,11 +143,12 @@ function common(value: unknown, strict: boolean, ids = new Set<string>()): Commo
   choice(data.method, ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']); text(data.url)
   if (strict) { requireData(data.url.trim().length > 0) }
   const request = object(data.request, ['path', 'query', 'headers', 'body'])
-  const body = object(request.body, ['format', 'json', 'multipart'])
-  choice(body.format, ['json', 'multipart'])
+  const body = object(request.body, ['format', 'json', 'multipart', 'urlencoded'], ['format', 'json', 'multipart'])
+  choice(body.format, ['none', 'json', 'text', 'urlencoded', 'multipart'])
   const requestSpec: RequestSpec = {
     path: fields(request.path, 'path', ids, strict), query: fields(request.query, 'query', ids, strict), headers: fields(request.headers, 'headers', ids, strict),
-    body: { format: body.format, json: fields(body.json, 'body', ids, strict), multipart: fields(body.multipart, 'multipart', ids, strict) },
+    body: { format: body.format, json: fields(body.json, 'body', ids, strict), multipart: fields(body.multipart, 'multipart', ids, strict),
+      urlencoded: fields(body.urlencoded === undefined ? [] : body.urlencoded, 'headers', ids, strict) },
   }
   const response = object(data.response, ['success', 'errors'])
   fields(response.success, 'body', ids, strict)
@@ -182,10 +183,12 @@ function literal(value: unknown, field: Field, strict: boolean, query: boolean):
 
 /** 값 맵은 이전 snapshot에서도 단독 조회할 수 있습니다. 저장 시 현재 request로 참조와 파일 행을 검사합니다. */
 function values(value: unknown, request: RequestSpec | undefined, strict: boolean): void {
-  const data = object(value, ['path', 'query', 'headers', 'body', 'multipart'])
-  for (const key of ['path', 'query', 'headers', 'multipart'] as const) {
-    const cells = map(data[key])
-    const specs = request ? new Map((key === 'multipart' ? request.body.multipart : request[key]).map(field => [field.id, field])) : undefined
+  const data = object(value, ['path', 'query', 'headers', 'body', 'multipart', 'text', 'urlencoded'], ['path', 'query', 'headers', 'body', 'multipart'])
+  if (Object.hasOwn(data, 'text')) { text(data.text) }
+  for (const key of ['path', 'query', 'headers', 'multipart', 'urlencoded'] as const) {
+    const cells = map(key === 'urlencoded' && data[key] === undefined ? {} : data[key])
+    const specs = request ? new Map((key === 'multipart' || key === 'urlencoded' ? request.body[key] : request[key]).map(field => [field.id, field])) : undefined
+    const active = (key !== 'multipart' && key !== 'urlencoded') || request?.body.format === key
     for (const [id, value] of Object.entries(cells)) {
       uuid(id)
       const field = specs?.get(id)
@@ -197,12 +200,12 @@ function values(value: unknown, request: RequestSpec | undefined, strict: boolea
       requireData(Object.hasOwn(cell, 'value') !== Object.hasOwn(cell, 'secretRef'))
       if (Object.hasOwn(cell, 'value')) { text(cell.value) } else { uuid(cell.secretRef) }
       if (strict && key === 'path') { requireData(cell.enabled) }
-      if (field) { literal(Object.hasOwn(cell, 'secretRef') ? { secretRef: cell.secretRef } : cell.value, field, strict && cell.enabled && (key !== 'multipart' || request?.body.format === 'multipart'), key === 'query') }
+      if (field) { literal(Object.hasOwn(cell, 'secretRef') ? { secretRef: cell.secretRef } : cell.value, field, strict && cell.enabled && active, key === 'query') }
     }
     if (specs && strict) {
       for (const field of specs.values()) {
         if (Object.hasOwn(cells, field.id) || field.type === 'file') { continue }
-        literal('', field, (key !== 'multipart' || request?.body.format === 'multipart'), key === 'query')
+        literal('', field, active, key === 'query')
       }
     }
   }

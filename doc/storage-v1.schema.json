@@ -303,7 +303,10 @@
       "properties": {
         "format": {
           "enum": [
+            "none",
             "json",
+            "text",
+            "urlencoded",
             "multipart"
           ]
         },
@@ -317,6 +320,12 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/multipartField"
+          }
+        },
+        "urlencoded": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/headerField"
           }
         }
       },
@@ -478,6 +487,18 @@
             "fields",
             "enabled"
           ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "urlencoded": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/definitions/uuid"
+          },
+          "additionalProperties": {
+            "$ref": "#/definitions/cell"
+          }
         },
         "multipart": {
           "type": "object",
