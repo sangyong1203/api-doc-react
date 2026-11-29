@@ -68,6 +68,46 @@ test('화면 저장 DTO는 선택 세트·공통 명세만 수정하고 비밀 �
   }
 })
 
+test('두 세트를 각각 저장하고 다시 읽어도 필드 ID별 값과 사용 여부가 섞이지 않는다', () => {
+  const { snapshot, connection } = fixture()
+  const loaded = decodeFolderWorkspace(connection, snapshot)
+  for (const request of loaded.requests) {
+    const document = snapshot.apis.find(item => item.id === request.id)
+    const original = JSON.parse(document.json)
+    const source = original.presets.find(item => item.id === original.defaultPresetId)
+    const copy = { ...structuredClone(source), id: randomUUID(), name: '격리 검증용 세트' }
+    const updateRow = (rows, value, enabled) => rows.map((row, index) => index === 0 ? { ...row, value, enabled } : row)
+    const bodyId = Object.keys(source.values.body.enabled)[0] ?? Object.keys(source.values.body.fields)[0]
+    const edited = { ...request,
+      pathParams: updateRow(request.pathParams, 'robot-isolated', true),
+      queryParams: updateRow(request.queryParams, '[9, 10]', false),
+      headers: updateRow(request.headers, 'isolated-header', false),
+      multipartFields: updateRow(request.multipartFields ?? [], 'isolated-part', false),
+      bodyEnabled: { ...request.bodyEnabled, [bodyId]: false },
+    }
+    if (Object.hasOwn(source.values.body.enabled, bodyId)) {
+      edited.bodyValues = { ...request.bodyValues, [bodyId]: '42' }
+    }
+    const first = encodeApiEdit(snapshot, request, source.id)
+    document.json = JSON.stringify(validateApiEdit(snapshot, JSON.stringify(first), request.id, source.id))
+    const second = encodeApiEdit(snapshot, edited, copy.id, { defaultPresetId: source.id, presets: [...first.presets, copy] })
+    document.json = JSON.stringify(validateApiEdit(snapshot, JSON.stringify(second), request.id, copy.id, true))
+    const reopened = decodeFolderWorkspace(connection, snapshot)
+    const [savedSource, savedCopy] = [source.id, copy.id].map(id => reopened.presetsByApi[request.id].find(item => item.id === id))
+    assert.deepEqual(savedSource.values, loaded.presetsByApi[request.id].find(item => item.id === source.id).values)
+    for (const key of ['pathParams', 'queryParams', 'headers', 'multipartFields']) {
+      const field = edited[key][0]
+      if (field) {
+        const restored = savedCopy.values[key].find(row => row.id === field.id)
+        assert.equal(restored.enabled, field.enabled)
+        assert.equal(restored.value, field.value)
+      }
+    }
+    assert.equal(savedCopy.values.bodyEnabled[bodyId], false)
+    assert.equal(savedCopy.values.bodyValues[bodyId], edited.bodyValues[bodyId])
+  }
+})
+
 test('비밀 참조 입력에 실제값을 넣으면 공유 DTO를 만들지 않고 원본을 유지', () => {
   const { snapshot, connection } = fixture(), loaded = decodeFolderWorkspace(connection, snapshot)
   let checked = false
