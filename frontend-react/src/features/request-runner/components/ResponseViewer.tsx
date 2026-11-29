@@ -11,6 +11,7 @@ import type { ExecutionState, RequestSnapshot } from '@/features/workspace/types
 type ResponseViewerProps = {
   execution: ExecutionState
   requestSnapshot: RequestSnapshot | null
+  live?: boolean
 }
 
 function formatFields(fields: RequestSnapshot['headers']): string {
@@ -26,7 +27,7 @@ function hasBodyPayload(body: string): boolean {
   return true
 }
 
-export function ResponseViewer({ execution, requestSnapshot }: ResponseViewerProps) {
+export function ResponseViewer({ execution, requestSnapshot, live }: ResponseViewerProps) {
   const responseMetrics = execution.status === 'complete' ? (
     <div className="response-metrics">
       <Badge variant={execution.response.status >= 400 ? 'error' : 'success'}>
@@ -60,7 +61,7 @@ export function ResponseViewer({ execution, requestSnapshot }: ResponseViewerPro
                   <h3 className="exchange-data-title border-b border-border pb-2 text-xs font-medium text-muted-foreground">Response Headers</h3>
                   <pre className="response-code"><code>{execution.status === 'complete' ? execution.response.headers || '(없음)' : '응답 헤더가 없습니다.'}</code></pre>
                 </section>
-                <p className="request-snapshot-notice">실행 시점의 입력값과 예시 응답입니다. 자동 헤더·변수 치환 전이며 실제 전송 내역은 아닙니다.</p>
+                <p className="request-snapshot-notice">{live ? '준비된 요청과 서버 응답입니다. 자동 헤더는 생략하고 비밀값은 가립니다.' : '준비된 샘플 요청과 예시 응답입니다.'}</p>
               </div>
             </TabsContent>
             <TabsContent className="response-view-content" value="payload">
@@ -81,7 +82,7 @@ export function ResponseViewer({ execution, requestSnapshot }: ResponseViewerPro
                     <h3 className="exchange-data-title border-b border-border pb-2 text-xs font-medium text-muted-foreground">Request Body{requestSnapshot.bodyFormat === 'multipart' ? ' · Multipart Form' : ''}</h3>
                     <pre className="response-code"><code>{requestSnapshot.body}</code></pre>
                   </section>}
-                  <p className="request-snapshot-notice">실행 시작 시점의 입력값입니다. 실제 전송 내역은 아닙니다.</p>
+                  <p className="request-snapshot-notice">{live ? '요청을 준비할 때의 값입니다. 비밀값은 가립니다.' : '샘플 실행을 준비한 값입니다.'}</p>
                 </div>
               ) : (
                 <Empty className="request-snapshot-empty p-3">
@@ -116,8 +117,8 @@ export function ResponseViewer({ execution, requestSnapshot }: ResponseViewerPro
                         : '응답을 확인할 준비가 되었습니다'}
                     </EmptyTitle>
                     <EmptyDescription>
-                      {execution.status === 'running' ? '취소 버튼으로 실행을 중단할 수 있습니다.'
-                        : '실행을 누르면 고정된 성공 응답을 표시합니다.'}
+                      {execution.status === 'running' ? (live ? '서버 응답을 기다리고 있습니다.' : '취소 버튼으로 샘플 실행을 중단할 수 있습니다.')
+                        : live ? '실행을 눌러 서버의 응답을 확인하세요.' : '샘플 실행을 누르면 예시 응답을 표시합니다.'}
                     </EmptyDescription>
                   </EmptyHeader>
                 </Empty>

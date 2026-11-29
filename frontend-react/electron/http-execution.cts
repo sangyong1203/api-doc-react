@@ -1,0 +1,100 @@
+import { request as httpRequest, validateHeaderName, validateHeaderValue } from 'node:http'
+import { request as httpsRequest } from 'node:https'
+import type { ClientRequest } from 'node:http'
+import type { HttpResponse } from '../src/types/desktopData.js'
+import { object, text } from './personal-data-validation.cjs'
+import { WorkspaceError } from './workspace-format.cjs'
+
+const MAX_BODY = 8 * 1024 * 1024
+const MAX_RESPONSE = 4 * 1024 * 1024
+const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
+const contentTypes = { json: 'application/json', text: 'text/plain; charset=utf-8', urlencoded: 'application/x-www-form-urlencoded' }
+// Node가 메시지 프레이밍과 목적 호스트를 계산합니다.
+const managedHeaders = new Set(['host', 'content-length', 'transfer-encoding', 'connection', 'upgrade', 'te', 'trailer', 'expect', 'proxy-authorization', 'proxy-connection', 'keep-alive'])
+
+/** 전달된 편집 복사본으로 HTTP(S) 요청 한 건을 보냅니다. 원문 오류·주소·인증값을 기록하지 않습니다. */
+export async function executeHttp(input: unknown): Promise<HttpResponse> {
+  const data = object(input, ['method', 'url', 'headers', 'body'])
+  text(data.method); text(data.url)
+  if (!METHODS.includes(data.method) || data.url.length > 32768 || !Array.isArray(data.headers) || data.headers.length > 100) {
+    throw new WorkspaceError('INVALID_REQUEST')
+  }
+  const method = data.method
+  let url: URL
+  try {
+    url = new URL(data.url)
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) { throw new Error() }
+  } catch { throw new WorkspaceError('INVALID_REQUEST', '인증 정보가 포함되지 않은 HTTP 또는 HTTPS 주소를 입력하세요.') }
+  const body = object(data.body, ['format', 'text'])
+  text(body.text)
+  if (body.format !== 'none' && body.format !== 'json' && body.format !== 'text' && body.format !== 'urlencoded') { throw new WorkspaceError('INVALID_REQUEST') }
+  if (Buffer.byteLength(body.text) > MAX_BODY) { throw new WorkspaceError('PAYLOAD_TOO_LARGE') }
+  const format = method === 'GET' || method === 'HEAD' ? 'none' : body.format
+  const bytes = format === 'none' ? null : Buffer.from(body.text, 'utf8')
+  const headers = ['Host', url.host, 'Connection', 'close']
+  let hasContentType = false
+  let headerBytes = 0
+  for (const raw of data.headers) {
+    const entry = object(raw, ['name', 'value'])
+    text(entry.name); text(entry.value)
+    const key = entry.name.toLowerCase()
+    if (managedHeaders.has(key)) { throw new WorkspaceError('INVALID_REQUEST', 'Host·전송 프레이밍 헤더는 앱이 설정합니다.') }
+    try { validateHeaderName(entry.name); validateHeaderValue(entry.name, entry.value) }
+    catch { throw new WorkspaceError('INVALID_REQUEST', '요청 헤더의 이름과 값 형식을 확인하세요.') }
+    headerBytes += Buffer.byteLength(entry.name) + Buffer.byteLength(entry.value) + 4
+    if (headerBytes > 16 * 1024) { throw new WorkspaceError('PAYLOAD_TOO_LARGE') }
+    hasContentType ||= key === 'content-type'
+    headers.push(entry.name, entry.value)
+  }
+  if (bytes) {
+    headers.push('Content-Length', String(bytes.length))
+    if (!hasContentType && format !== 'none') { headers.push('Content-Type', contentTypes[format]) }
+  }
+  const started = performance.now()
+  return new Promise<HttpResponse>((resolve, reject) => {
+    let outbound: ClientRequest
+    const timeout = setTimeout(() => {
+      reject(new WorkspaceError('HTTP_TIMEOUT', 'HTTP 요청 시간이 초과됐습니다.'))
+      outbound?.destroy()
+    }, 30_000)
+    const fail = () => { clearTimeout(timeout); reject(new WorkspaceError('HTTP_NETWORK_FAILED', '서버에 연결하거나 응답을 읽을 수 없습니다. 주소, 네트워크, 인증서를 확인해 주세요.')) }
+    try {
+      const send = url.protocol === 'https:' ? httpsRequest : httpRequest
+      outbound = send(url, { method, headers, agent: false, maxHeaderSize: 16 * 1024,
+        ...(url.protocol === 'https:' ? { rejectUnauthorized: true } : {}) }, response => {
+        const chunks: Buffer[] = []
+        let sizeBytes = 0
+        response.on('error', fail)
+        response.on('data', (chunk: Buffer) => {
+          sizeBytes += chunk.length
+          if (sizeBytes > MAX_RESPONSE) {
+            clearTimeout(timeout)
+            reject(new WorkspaceError('HTTP_RESPONSE_TOO_LARGE', '응답 본문이 4 MiB를 초과했습니다.'))
+            outbound.destroy()
+          } else { chunks.push(chunk) }
+        })
+        response.on('end', () => {
+          clearTimeout(timeout)
+          const rawHeaders = response.rawHeaders
+          const lines = Array.from({ length: rawHeaders.length / 2 }, (_, i) => `${rawHeaders[i * 2]}: ${rawHeaders[i * 2 + 1]}`)
+          const status = response.statusCode
+          if (!status) { fail(); return }
+          const encoding = response.headers['content-encoding']
+          let body = ''
+          if (sizeBytes > 0) {
+            try {
+              if (encoding && encoding !== 'identity') { throw new Error() }
+              body = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks))
+              if (body.includes('\0')) { throw new Error() }
+            } catch { body = '[바이너리 또는 UTF-8이 아닌 응답 본문]' }
+          }
+          resolve({ status, statusText: response.statusMessage ?? '', headers: lines.join('\n'), body,
+            sizeBytes, durationMs: Math.round(performance.now() - started) })
+        })
+      })
+      outbound.on('error', fail)
+      outbound.on('upgrade', (_response, socket) => { socket.destroy(); fail() })
+      outbound.end(bytes ?? undefined)
+    } catch { fail() }
+  })
+}

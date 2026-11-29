@@ -195,6 +195,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
   const latestTabs = useRef(tabs)
   useLayoutEffect(() => { latestTabs.current = tabs }, [tabs])
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+  const httpRunning = useRef(false)
   const activeTab = tabs.find((tab) => tab.request.id === activeId)
   const deleteRequests = deleteTarget ? requests.filter((request) => deleteTarget.kind === 'collection'
     ? request.collectionId === deleteTarget.id : deleteTarget.kind === 'folder'
@@ -248,7 +249,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
 
   async function applyExternalFiles() {
     const desktop = window.apidocDesktop?.workspace, base = snapshotRef.current
-    if (!desktop || !loaded || !base || saveBusy.current || treeSave.current || folderSave.current) { return }
+    if (!desktop || !loaded || !base || saveBusy.current || treeSave.current || folderSave.current || httpRunning.current) { return }
     saveBusy.current = true
     setApplyingFiles(true)
     setExternalError(null)
@@ -549,6 +550,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
 
   async function deleteEntity() {
     if (!deleteTarget) { return }
+    if (loaded && runningDeleteCount) { return }
     if (loaded) {
       const message = await persistTree(items => {
         if (deleteTarget.kind === 'collection') {
@@ -584,6 +586,10 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
   }
 
   function closeTab(id: string, confirmed = false) {
+    if (loaded && latestTabs.current.some(tab => tab.request.id === id && tab.execution.status === 'running')) {
+      setRequestError({ id, message: 'HTTP 실행이 끝난 뒤 탭을 닫아 주세요.' })
+      return
+    }
     if (folderSave.current?.request.id === id) { setRequestError({ id, message: '저장 작업의 상태를 먼저 확인해 주세요.' }); return }
     const target = tabs.find((tab) => tab.request.id === id)
     if (!target) {
@@ -657,13 +663,21 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
   }
 
   // 요청 ID별 타이머를 관리해 탭 전환·취소·닫기 후 다른 탭에 결과가 섞이지 않게 합니다.
-  function runSample() {
-    if (!activeTab || loaded || timers.current.has(activeTab.request.id)) {
+  async function runRequest() {
+    if (!activeTab || httpRunning.current || timers.current.has(activeTab.request.id)) {
+      return
+    }
+    const input = activeTab.request
+    if (loaded && (saveBusy.current || treeSave.current || folderSave.current)) { return }
+    if (loaded && input.bodyFormat === 'multipart' && input.method !== 'GET' && input.method !== 'HEAD') {
+      setRequestError({ id: input.id, message: 'Multipart 전송은 요청 직렬화·파일 전송 단계에서 지원합니다.' })
       return
     }
     const prepared = prepareRequest(activeTab.request, activeEnvironment?.variables, lookupSecret)
     if (!prepared.request) { setRequestError({ id: activeTab.request.id, message: prepared.error }); return }
     const { request, preview } = prepared
+    const format = request.bodyFormat ?? 'none'
+    if (loaded && format === 'multipart') { return }
     setRequestError(null)
     // 실행 이후 편집과 독립적으로 당시 본문·파라미터·헤더를 유지합니다.
     const requestSnapshot = {
@@ -676,6 +690,21 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
       headers: copyActiveFields(preview.headers),
     }
     updateTab(request.id, (tab) => ({ ...tab, execution: { status: 'running' }, requestSnapshot }))
+    if (loaded && format !== 'multipart') {
+      httpRunning.current = true
+      try {
+        const result = await window.apidocDesktop?.http.execute({ requestId: crypto.randomUUID(), payload: {
+          handle: loaded.connection.handle, apiId: request.id, method: request.method, url: prepared.url,
+          headers: copyActiveFields(request.headers), body: { format, text: prepared.body },
+        } })
+        updateTab(request.id, tab => ({ ...tab, execution: result?.ok
+          ? { status: 'complete', response: result.data }
+          : { status: 'error', message: result?.error.message ?? '앱 내부 HTTP 실행에 연결할 수 없습니다.' } }))
+      } catch {
+        updateTab(request.id, tab => ({ ...tab, execution: { status: 'error', message: 'HTTP 실행 결과를 확인할 수 없습니다.' } }))
+      } finally { httpRunning.current = false }
+      return
+    }
     const timer = setTimeout(() => {
       timers.current.delete(request.id)
       updateTab(request.id, (tab) => ({ ...tab,
@@ -859,9 +888,9 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
       {folderError && <p className="workspace-folder-error px-4 py-2 text-sm text-error" role="alert">{folderError}</p>}
       {externalChange && <div className="workspace-external-change flex items-center gap-3 px-4 py-2 text-sm" role="status">
         <span>{externalError ?? (externalChange === 'changed' ? '작업 폴더의 파일이 외부에서 변경됐습니다.' : '작업 폴더의 파일을 확인할 수 없습니다. 파일 변경이 끝난 후 다시 시도해 주세요.')}</span>
-        <Button variant="outline" size="sm" disabled={applyingFiles || saving || treePending || Boolean(pendingSaveId) || Boolean(editTarget || deleteTarget || confirmation)} onClick={() => { void applyExternalFiles() }}>파일 변경 반영</Button>
+        <Button variant="outline" size="sm" disabled={applyingFiles || saving || treePending || Boolean(pendingSaveId) || Boolean(editTarget || deleteTarget || confirmation) || tabs.some(tab => tab.execution.status === 'running')} onClick={() => { void applyExternalFiles() }}>파일 변경 반영</Button>
       </div>}
-      {loaded && <p className="workspace-storage-notice px-4 py-2 text-xs text-muted-foreground" role="status">저장 버튼으로 현재 API의 명세와 선택한 입력 세트를 공유 파일에 저장합니다. 일반 입력에는 공유 가능한 값을 사용해 주세요. 비밀 실제값·선택 파일은 저장하지 않으며 실제 호출은 아직 지원하지 않습니다.{loaded.hasSecretRefs ? ' 비밀 참조는 미입력으로 표시하며 실제값을 복원하지 않았습니다.' : ''}</p>}
+      {loaded && <p className="workspace-storage-notice px-4 py-2 text-xs text-muted-foreground" role="status">저장은 명세와 선택한 세트의 공유 값을 파일에 반영합니다. 실행은 현재 편집값으로 실제 HTTP 요청을 보냅니다.</p>}
       <div className="workspace-body">
         <CollectionSidebar readOnly={saving || treePending || applyingFiles} collections={collections} folders={folders} requests={requests} selectedId={activeId ?? undefined} onSelect={openRequest} onEdit={beginEdit}
           onDuplicateApi={loaded ? request => beginEdit({ kind: 'api', collectionId: request.collectionId, folderId: request.folderId, copySource: request }) : undefined}
@@ -898,7 +927,8 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
                 onSave={saveRequest}
                 onDocument={() => setDocumentOpen(true)}
                 onHistory={() => { void openHistory() }}
-                onRun={runSample}
+                runBlocked={Boolean(loaded && (saving || applyingFiles || treePending || pendingSaveId || tabs.some(tab => tab.execution.status === 'running')))}
+                onRun={() => { void runRequest() }}
                 onCancel={cancelSample}
               />
               {requestError?.id === activeTab.request.id && <p className={`request-validation-error px-6 pb-2 text-sm ${requestError.kind === 'success' ? 'text-muted-foreground' : 'text-error'}`} role={requestError.kind === 'success' ? 'status' : 'alert'}>{requestError.message}</p>}
@@ -915,7 +945,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
                   request={activeTab.request}
                   onChange={(request) => { setRequestError(null); updateTab(request.id, (tab) => ({ ...tab, request })) }}
                 />
-                <ResponseViewer execution={activeTab.execution} requestSnapshot={activeTab.requestSnapshot} />
+                <ResponseViewer execution={activeTab.execution} requestSnapshot={activeTab.requestSnapshot} live={Boolean(loaded)} />
               </div>
               {documentOpen && <ApiDocumentationDialog request={activeTab.request}
                 onClose={() => setDocumentOpen(false)} /> }
@@ -962,12 +992,12 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
             {deleteTarget?.kind === 'collection' && <p>포함된 폴더 {deleteFolderCount}개</p>}
             <p>삭제할 API {deleteRequests.length}개 · 닫힐 작업 탭 {affectedTabs.length}개</p>
             {dirtyDeleteCount > 0 && <p className="delete-unsaved-warning text-warning">미저장 작업 {dirtyDeleteCount}개의 변경 사항이 사라집니다.</p>}
-            {runningDeleteCount > 0 && <p className="delete-running-warning text-warning">실행 중인 요청 {runningDeleteCount}개를 중단합니다.</p>}
+            {runningDeleteCount > 0 && <p className="delete-running-warning text-warning">{loaded ? 'HTTP 실행이 끝난 뒤 삭제할 수 있습니다.' : `실행 중인 요청 ${runningDeleteCount}개를 중단합니다.`}</p>}
             {treeError && <p className="collection-delete-error text-error" role="alert">{treeError}</p>}
           </div>
           <div className="collection-dialog-actions flex justify-end gap-2">
             <Button variant="outline" autoFocus disabled={saving} onClick={() => setDeleteTarget(null)}>취소</Button>
-            <Button variant="destructive" disabled={saving || treePending} onClick={() => { void deleteEntity() }}>삭제</Button>
+            <Button variant="destructive" disabled={saving || treePending || Boolean(loaded && runningDeleteCount)} onClick={() => { void deleteEntity() }}>삭제</Button>
           </div>
         </DialogContent>
       </Dialog>

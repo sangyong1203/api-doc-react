@@ -1,6 +1,8 @@
 // 전용 프로필의 Electron에서 선택 응답 외의 UI·IPC·파일 처리를 실제 검증합니다.
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
 import { promisify } from 'node:util'
 import { mkdtemp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -56,7 +58,7 @@ try {
   await openFolder(folder)
   await wait(`document.querySelector(${JSON.stringify(`${visible} .workspace-storage-badge`)})?.textContent==='폴더 연결'`)
   assert.equal(await renderer.evaluate(`document.querySelector(${JSON.stringify(`${visible} .request-save`)})?.disabled`), true)
-  assert.equal(await renderer.evaluate(`document.querySelector(${JSON.stringify(`${visible} .request-send`)})?.disabled`), true)
+  assert.equal(await renderer.evaluate(`document.querySelector(${JSON.stringify(`${visible} .request-send`)})?.disabled`), false)
   assert.equal(await renderer.evaluate(`document.querySelectorAll(${JSON.stringify(`${visible} .collection-request`)}).length`), 2)
   await mkdir('out', { recursive: true })
   const loadedCapture = await renderer.send('Page.captureScreenshot', { format: 'png' })
@@ -597,6 +599,23 @@ try {
     return null
   })
   assert.ok(!wal?.includes(secretFixture))
+  let receivedRequest
+  const httpServer = createServer((request, response) => {
+    receivedRequest = { url: request.url, method: request.method, authorized: request.headers.authorization === `Bearer ${secretFixture}` }
+    response.writeHead(422, { 'content-type': 'text/plain; charset=utf-8', 'x-test-response': 'local' }).end('로컬 서버 원본 응답\n')
+  })
+  httpServer.listen(0, '127.0.0.1')
+  await once(httpServer, 'listening')
+  try {
+    await input(`${visible} .url-input`, `http://127.0.0.1:${httpServer.address().port}/{{route}}`)
+    await click(`${visible} .request-send`)
+    await wait(`document.querySelector('${visible} .response-metrics')?.textContent.includes('422')`)
+    assert.deepEqual(receivedRequest, { url: '/preset', method: 'GET', authorized: true })
+    assert.equal(await renderer.evaluate(`document.querySelector('${visible} .response-view-content[data-state="active"] .response-code').textContent`), '로컬 서버 원본 응답\n')
+    assert.equal(JSON.parse(await readFile(variableFile, 'utf8')).url, '{{baseUrl}}/{{route}}')
+    await input(`${visible} .url-input`, '{{baseUrl}}/{{route}}')
+    console.log('HTTP UI passed: unsaved URL, selected preset, live authentication and original 422 response.')
+  } finally { await new Promise(resolve => httpServer.close(resolve)) }
   await openEnvironmentSettings()
   assert.equal(await renderer.evaluate(`document.querySelector(${JSON.stringify(secretInput)}).value`), '')
   assert.match(await renderer.evaluate(`document.querySelector(${JSON.stringify(secretInput)}).placeholder`), /설정됨/)
@@ -675,7 +694,7 @@ try {
   }
   assert.ok(JSON.parse(await readFile(recoveryManifest, 'utf8')).collections.length > JSON.parse(recoveryBefore).collections.length)
   console.log('Recovery UI passed with simulated native responses: cancel, complete, rollback.')
-  console.log(JSON.stringify({ result: 'passed', fixture: root, checked: ['open', 'create', 'snapshot IPC', 'cancel/failure preservation', 'session draft preservation', 'save and reopen', 'edits during save preserved', 'external conflict preserves edit', 'other presets/files preserved', 'actual run disabled', 'reload invalidates handle'], screenshot: 'out/workspace-smoke.png' }))
+  console.log(JSON.stringify({ result: 'passed', fixture: root, checked: ['open', 'create', 'snapshot IPC', 'cancel/failure preservation', 'session draft preservation', 'save and reopen', 'edits during save preserved', 'external conflict preserves edit', 'other presets/files preserved', 'live HTTP execution', 'reload invalidates handle'], screenshot: 'out/workspace-smoke.png' }))
 } finally {
   if (patched) { try { await main.evaluate(`process.mainModule.require('electron').dialog.showOpenDialog=workspaceSmoke.original;if(workspaceSmoke.rename){process.mainModule.require('node:fs/promises').rename=workspaceSmoke.rename;workspaceSmoke.resume?.()}true`) } catch { /* 앱이 종료된 경우 복원할 대상이 없습니다. */ } }
   try { await main.evaluate(`process.mainModule.require('electron').dialog.showMessageBox=async()=>({response:1,checkboxChecked:false});setImmediate(()=>process.mainModule.require('electron').app.quit());true`) } catch { /* 이미 종료된 경우입니다. */ }

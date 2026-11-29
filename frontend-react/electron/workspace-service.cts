@@ -9,6 +9,7 @@ import { validateApiEdit, WorkspaceError } from './workspace-format.cjs'
 import { WorkspaceWriter } from './workspace-writer.cjs'
 import { isHash } from './workspace-write-journal.cjs'
 import { stableJson } from './workspace-write-files.cjs'
+import { executeHttp } from './http-execution.cjs'
 
 export type WorkspaceOwner = { windowId: number; frame: object }
 type RecoveryChoice = 'complete' | 'rollback' | 'cancel'
@@ -40,6 +41,7 @@ export class WorkspaceService {
   private readonly connections = new Map<string, Connection>()
   private readonly selecting = new Set<number>()
   private readonly writes = new Set<Promise<unknown>>()
+  private readonly runningHttp = new Set<number>()
   private readonly results = new Map<string, CommittedWorkspace>()
   constructor(private readonly database: PersonalDatabase, private readonly selectFolder: (owner: WorkspaceOwner) => Promise<string | null>, private readonly isCurrent: (owner: WorkspaceOwner) => boolean,
     private readonly writer?: WorkspaceWriter, private readonly chooseRecovery?: (owner: WorkspaceOwner, name: string) => Promise<RecoveryChoice>) {}
@@ -141,6 +143,21 @@ export class WorkspaceService {
     const snapshot = await this.snapshot(owner, { handle })
     if (!snapshot.apis.some(api => api.id === apiId)) { throw new WorkspaceError('WORKSPACE_NOT_FOUND', '현재 작업 폴더에서 API를 찾을 수 없습니다.') }
     return { localFolderId: connection.localFolderId, workspaceId: connection.workspaceId }
+  }
+  async executeHttp(owner: WorkspaceOwner, input: unknown) {
+    const data = object(input, ['handle', 'apiId', 'method', 'url', 'headers', 'body'])
+    uuid(data.apiId)
+    this.connection(owner, data.handle)
+    if (this.runningHttp.has(owner.windowId)) { throw new WorkspaceError('BUSY', '이미 실행 중인 HTTP 요청이 있습니다.') }
+    this.runningHttp.add(owner.windowId)
+    try {
+      const snapshot = await this.snapshot(owner, { handle: data.handle })
+      this.connection(owner, data.handle)
+      if (!snapshot.apis.some(api => api.id === data.apiId)) { throw new WorkspaceError('WORKSPACE_NOT_FOUND', '현재 작업 폴더에서 실행할 API를 찾을 수 없습니다.') }
+      const result = await executeHttp({ method: data.method, url: data.url, headers: data.headers, body: data.body })
+      this.connection(owner, data.handle)
+      return result
+    } finally { this.runningHttp.delete(owner.windowId) }
   }
   async history(owner: WorkspaceOwner, input: unknown) {
     const data = object(input, ['handle', 'apiId', 'beforeId', 'limit'])

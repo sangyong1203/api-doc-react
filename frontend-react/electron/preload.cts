@@ -31,7 +31,7 @@ function selection(value: unknown): boolean {
   return keys(connection, ['handle', 'localFolderId', 'workspaceId', 'name']) && uuid(connection.handle) && uuid(connection.localFolderId)
     && uuid(connection.workspaceId) && typeof connection.name === 'string' && snapshot(value.snapshot) && value.snapshot.workspace.id === connection.workspaceId
 }
-const errorCodes = new Set(['INVALID_REQUEST', 'ACCESS_DENIED', 'WORKSPACE_NOT_OPEN', 'WORKSPACE_NOT_FOUND', 'WORKSPACE_ALREADY_EXISTS', 'DOCUMENT_INVALID', 'FORMAT_UNSUPPORTED', 'PATH_NOT_ALLOWED', 'FILE_CONFLICT', 'FILE_READ_FAILED', 'FILE_WRITE_FAILED', 'PAYLOAD_TOO_LARGE', 'BUSY', 'OPERATION_ID_REUSED', 'WORKSPACE_RECOVERY_REQUIRED', 'DATABASE_UNAVAILABLE', 'INTERNAL_ERROR'])
+const errorCodes = new Set(['INVALID_REQUEST', 'ACCESS_DENIED', 'WORKSPACE_NOT_OPEN', 'WORKSPACE_NOT_FOUND', 'WORKSPACE_ALREADY_EXISTS', 'DOCUMENT_INVALID', 'FORMAT_UNSUPPORTED', 'PATH_NOT_ALLOWED', 'FILE_CONFLICT', 'FILE_READ_FAILED', 'FILE_WRITE_FAILED', 'PAYLOAD_TOO_LARGE', 'BUSY', 'OPERATION_ID_REUSED', 'WORKSPACE_RECOVERY_REQUIRED', 'DATABASE_UNAVAILABLE', 'INTERNAL_ERROR', 'HTTP_TIMEOUT', 'HTTP_NETWORK_FAILED', 'HTTP_RESPONSE_TOO_LARGE'])
 function committed(value: unknown): boolean {
   return plain(value) && keys(value, ['operationId', 'revision', 'documents', 'history']) && uuid(value.operationId) && typeof value.revision === 'string' && hashPattern.test(value.revision)
     && ['recorded', 'not-required', 'failed', 'unknown'].includes(String(value.history)) && Array.isArray(value.documents) && value.documents.length <= 1000
@@ -46,7 +46,7 @@ function commitStatus(value: unknown): boolean {
     && errorCodes.has(String(value.error.code)) && typeof value.error.message === 'string' && value.error.message.length <= 512
 }
 /** 고정 채널만 호출하고 응답의 추적 ID·형식을 확인합니다. 네이티브 선택 대기에는 timeout을 두지 않습니다. */
-async function workspaceCall<T>(channel: 'workspace:open' | 'workspace:create' | 'workspace:snapshot' | 'workspace:release' | 'workspace:commit' | 'workspace:commit-status' | 'personal:history' | 'personal:history-entry' | 'personal:environment-selection', request: DesktopRequest<unknown>, validate: (value: unknown) => boolean): Promise<DesktopResult<T>> {
+async function workspaceCall<T>(channel: 'workspace:open' | 'workspace:create' | 'workspace:snapshot' | 'workspace:release' | 'workspace:commit' | 'workspace:commit-status' | 'personal:history' | 'personal:history-entry' | 'personal:environment-selection' | 'http:execute', request: DesktopRequest<unknown>, validate: (value: unknown) => boolean): Promise<DesktopResult<T>> {
   const requestId = plain(request) && uuid(request.requestId) ? request.requestId : crypto.randomUUID()
   const fail = (code: 'INVALID_REQUEST' | 'IPC_UNAVAILABLE' | 'IPC_TIMEOUT'): DesktopResult<T> => ({ requestId, ok: false, error: { code, message: code === 'INVALID_REQUEST' ? '작업 폴더 요청을 확인해 주세요.' : code === 'IPC_TIMEOUT' ? '작업 폴더 응답을 확인할 수 없습니다. 다시 조회해 주세요.' : '작업 폴더 연결을 확인할 수 없습니다.' } })
   if (!plain(request) || !keys(request, ['requestId', 'payload']) || !uuid(request.requestId)) { return fail('INVALID_REQUEST') }
@@ -54,7 +54,7 @@ async function workspaceCall<T>(channel: 'workspace:open' | 'workspace:create' |
   try {
     const response: unknown = await Promise.race([
       ipcRenderer.invoke(channel, request),
-      new Promise<DesktopResult<T>>(resolve => { if (channel !== 'workspace:open' && channel !== 'workspace:create') { timer = setTimeout(() => resolve(fail('IPC_TIMEOUT')), channel === 'workspace:commit' ? 30000 : 15000) } }),
+      new Promise<DesktopResult<T>>(resolve => { if (channel !== 'workspace:open' && channel !== 'workspace:create') { timer = setTimeout(() => resolve(fail('IPC_TIMEOUT')), channel === 'http:execute' ? 35000 : channel === 'workspace:commit' ? 30000 : 15000) } }),
     ])
     if (!plain(response) || response.requestId !== requestId || typeof response.ok !== 'boolean') { return fail('IPC_UNAVAILABLE') }
     if (response.ok) {
@@ -90,9 +90,20 @@ const personalBridge: DesktopBridge['personal'] = {
     && historySummary(value.summary, request.payload.apiId) && plain(value.summary) && value.summary.id === request.payload.historyId
     && typeof value.json === 'string' && new TextEncoder().encode(value.json).byteLength <= 8 * 1024 * 1024),
 }
+const httpBridge: DesktopBridge['http'] = {
+  execute: request => workspaceCall('http:execute', request, value => plain(value)
+    && keys(value, ['status', 'statusText', 'headers', 'body', 'durationMs', 'sizeBytes'])
+    && typeof value.status === 'number' && Number.isInteger(value.status) && value.status >= 100 && value.status <= 999
+    && typeof value.statusText === 'string' && value.statusText.length <= 16384
+    && typeof value.headers === 'string' && value.headers.length <= 32768
+    && typeof value.body === 'string' && value.body.length <= 4 * 1024 * 1024
+    && typeof value.sizeBytes === 'number' && Number.isInteger(value.sizeBytes) && value.sizeBytes >= 0 && value.sizeBytes <= 4 * 1024 * 1024
+    && typeof value.durationMs === 'number' && Number.isInteger(value.durationMs) && value.durationMs >= 0),
+}
 const bridge: DesktopBridge = {
   workspace: Object.freeze(workspaceBridge),
   personal: Object.freeze(personalBridge),
+  http: Object.freeze(httpBridge),
   versions: Object.freeze({ electron: process.versions.electron, node: process.versions.node, chrome: process.versions.chrome }),
   onCloseRequested(listener) {
     const receive = (_event: Electron.IpcRendererEvent, requestId: unknown) => {

@@ -75,6 +75,11 @@ function registerWorkspaceIpc() {
       return workspaceResult(request, trusted, async payload => (await getWorkspaceService())[operation](owner, payload))
     })
   }
+  ipcMain.handle('http:execute', (event, request: unknown) => {
+    const trusted = !closeInProgress && isTrustedIpcSender(event, mainWindow?.webContents ?? null, devUrl)
+    const owner = { windowId: event.sender.id, frame: event.senderFrame! }
+    return workspaceResult(request, trusted, async payload => (await getWorkspaceService()).executeHttp(owner, payload))
+  })
 }
 
 function getDevUrl(): string | null {

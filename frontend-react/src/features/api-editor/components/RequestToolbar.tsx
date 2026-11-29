@@ -19,6 +19,7 @@ type RequestToolbarProps = {
   folderName?: string
   dirty: boolean
   running: boolean
+  runBlocked?: boolean
   onChange: (request: SampleRequest) => void
   onSave: () => void
   onDocument: () => void
@@ -27,7 +28,7 @@ type RequestToolbarProps = {
   onCancel: () => void
 }
 
-export function RequestToolbar({ request, collectionName, folderName, dirty, running, onChange, onSave, onDocument, onHistory, onRun, onCancel, fileWorkspace = false, saving = false, savePending = false, saveBlocked = false }: RequestToolbarProps) {
+export function RequestToolbar({ request, collectionName, folderName, dirty, running, runBlocked, onChange, onSave, onDocument, onHistory, onRun, onCancel, fileWorkspace = false, saving = false, savePending = false, saveBlocked = false }: RequestToolbarProps) {
   return (
     <section className="request-toolbar" aria-label="요청 정보 및 실행">
       <div className="request-heading">
@@ -80,12 +81,12 @@ export function RequestToolbar({ request, collectionName, folderName, dirty, run
         </div>
         <div className="request-run-controls">
           {running ? (
-            <Button className="request-send text-xs" variant="outline" onClick={onCancel}>
-              <Square aria-hidden="true" />취소
+            <Button className="request-send text-xs" variant="outline" disabled={fileWorkspace} onClick={onCancel}>
+              {fileWorkspace ? '실행 중…' : <><Square aria-hidden="true" />취소</>}
             </Button>
           ) : (
-            <Button className="request-send text-xs" onClick={onRun} disabled={!request.url.trim() || fileWorkspace}>
-              <Play aria-hidden="true" />{fileWorkspace ? '실행 준비 중' : '샘플 실행'}
+            <Button className="request-send text-xs" onClick={onRun} disabled={!request.url.trim() || runBlocked}>
+              <Play aria-hidden="true" />{fileWorkspace ? '실행' : '샘플 실행'}
             </Button>
           )}
         </div>
