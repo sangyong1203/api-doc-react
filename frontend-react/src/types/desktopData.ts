@@ -13,7 +13,7 @@ export type DesktopErrorCode =
   | 'OPERATION_ID_REUSED' | 'WORKSPACE_RECOVERY_REQUIRED'
   | 'DATABASE_UNAVAILABLE' | 'DATABASE_VERSION_UNSUPPORTED' | 'DATABASE_WRITE_FAILED' | 'RECORD_CONFLICT'
   | 'NOT_FOUND' | 'INTERNAL_ERROR'
-  | 'HTTP_TIMEOUT' | 'HTTP_NETWORK_FAILED' | 'HTTP_RESPONSE_TOO_LARGE'
+  | 'HTTP_CANCELLED' | 'HTTP_TIMEOUT' | 'HTTP_NETWORK_FAILED' | 'HTTP_RESPONSE_TOO_LARGE'
 
 export type DesktopError = {
   code: DesktopErrorCode
@@ -30,6 +30,7 @@ export type HttpRequestBody =
   | { format: 'none' | 'json' | 'text' | 'urlencoded'; text: string }
   | { format: 'multipart'; parts: HttpMultipartPart[] }
 export type ExecuteHttp = {
+  executionId: EntityId;
   handle: WorkspaceHandle
   apiId: EntityId
   method: import('../features/workspace/types.js').HttpMethod

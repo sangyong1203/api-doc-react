@@ -152,7 +152,19 @@ test('취소·busy는 기존 연결을 유지하며 같은 workspace의 복제 �
     next = 'wait'; const pending = service.open(owner, { source: 'dialog' })
     await assert.rejects(service.open(owner, { source: 'dialog' }), code('BUSY'))
     resolveSelection(null); assert.deepEqual(await pending, { status: 'cancelled' })
-    assert.ok(await service.snapshot(owner, { handle: first.connection.handle }))
+    const handle = first.connection.handle
+    const snapshot = await service.snapshot(owner, { handle })
+    const executionId = randomUUID()
+    const request = { handle, executionId, apiId: snapshot.apis[0].id,
+      method: 'GET', url: 'http://127.0.0.1/', headers: [], body: { format: 'none', text: '' } }
+    const cancelled = assert.rejects(service.executeHttp(owner, request), code('HTTP_CANCELLED'))
+    const busy = assert.rejects(service.executeHttp(owner, { ...request, executionId: randomUUID() }), code('BUSY'))
+    assert.equal(service.cancelHttp(owner, { handle, executionId: randomUUID() }), false)
+    assert.equal(service.cancelHttp(owner, { handle: second.connection.handle, executionId }), false)
+    assert.throws(() => service.cancelHttp({ ...owner, frame: {} }, { handle, executionId }), code('WORKSPACE_NOT_OPEN'))
+    assert.equal(service.cancelHttp(owner, { handle, executionId }), true)
+    await Promise.all([busy, cancelled])
+    assert.equal(service.cancelHttp(owner, { handle, executionId }), false)
     assert.ok(await service.snapshot(owner, { handle: second.connection.handle }))
   } finally { await database.close() }
 })

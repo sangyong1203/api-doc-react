@@ -195,7 +195,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
   const latestTabs = useRef(tabs)
   useLayoutEffect(() => { latestTabs.current = tabs }, [tabs])
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
-  const httpRunning = useRef(false)
+  const httpRunning = useRef<{ executionId: string; apiId: string; sent: boolean; cancelled: boolean } | null>(null)
   const activeTab = tabs.find((tab) => tab.request.id === activeId)
   const deleteRequests = deleteTarget ? requests.filter((request) => deleteTarget.kind === 'collection'
     ? request.collectionId === deleteTarget.id : deleteTarget.kind === 'folder'
@@ -685,21 +685,32 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
     }
     updateTab(request.id, (tab) => ({ ...tab, execution: { status: 'running' }, requestSnapshot }))
     if (loaded) {
-      httpRunning.current = true
+      const running = { executionId: crypto.randomUUID(), apiId: request.id, sent: false, cancelled: false }
+      httpRunning.current = running
       try {
         let body: import('@/types/desktopData').HttpRequestBody
         try {
           body = format === 'multipart' ? { format, parts: await createMultipartParts(request) } : { format, text: prepared.body }
         } catch (error) {
-          updateTab(request.id, tab => ({ ...tab, execution: { status: 'error', message: error instanceof Error ? error.message : '요청 본문을 준비할 수 없습니다.' } }))
+          updateTab(request.id, tab => ({ ...tab, execution: running.cancelled
+            ? { status: 'cancelled' }
+            : { status: 'error', message: error instanceof Error ? error.message : '요청 본문을 준비할 수 없습니다.' } }))
           return
         }
+        if (running.cancelled) {
+          updateTab(request.id, tab => ({ ...tab, execution: { status: 'cancelled' } }))
+          return
+        }
+        running.sent = true
         const result = await window.apidocDesktop?.http.execute({ requestId: crypto.randomUUID(), payload: {
-          handle: loaded.connection.handle, apiId: request.id, method: request.method, url: prepared.url,
+          handle: loaded.connection.handle, executionId: running.executionId, apiId: request.id, method: request.method, url: prepared.url,
           headers: copyActiveFields(request.headers), body,
         } })
         updateTab(request.id, tab => {
           if (!result?.ok) {
+            if (result?.error.code === 'HTTP_CANCELLED') {
+              return { ...tab, execution: { status: 'cancelled' } }
+            }
             return { ...tab, execution: { status: 'error', message: result?.error.message ?? '앱 내부 HTTP 실행에 연결할 수 없습니다.' } }
           }
           const { sent } = result.data
@@ -710,7 +721,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
         })
       } catch {
         updateTab(request.id, tab => ({ ...tab, execution: { status: 'error', message: 'HTTP 실행 결과를 확인할 수 없습니다.' } }))
-      } finally { httpRunning.current = false }
+      } finally { httpRunning.current = null }
       return
     }
     const timer = setTimeout(() => {
@@ -722,8 +733,21 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
     timers.current.set(request.id, timer)
   }
 
-  function cancelSample() {
+  async function cancelRequest() {
     if (!activeId) {
+      return
+    }
+    if (loaded) {
+      const running = httpRunning.current
+      if (!running || running.apiId !== activeId) { return }
+      if (!running.sent) { running.cancelled = true; return }
+      const result = await window.apidocDesktop?.http.cancel({
+        requestId: crypto.randomUUID(),
+        payload: { handle: loaded.connection.handle, executionId: running.executionId },
+      })
+      if (!result?.ok && httpRunning.current === running) {
+        setRequestError({ id: activeId, message: result?.error.message ?? 'HTTP 취소 요청을 확인할 수 없습니다.' })
+      }
       return
     }
     clearTimeout(timers.current.get(activeId))
@@ -937,7 +961,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
                 onHistory={() => { void openHistory() }}
                 runBlocked={Boolean(loaded && (saving || applyingFiles || treePending || pendingSaveId || tabs.some(tab => tab.execution.status === 'running')))}
                 onRun={() => { void runRequest() }}
-                onCancel={cancelSample}
+                onCancel={cancelRequest}
               />
               {requestError?.id === activeTab.request.id && <p className={`request-validation-error px-6 pb-2 text-sm ${requestError.kind === 'success' ? 'text-muted-foreground' : 'text-error'}`} role={requestError.kind === 'success' ? 'status' : 'alert'}>{requestError.message}</p>}
               <div className="request-response-layout">

@@ -44,7 +44,8 @@ async function serializeMultipart(raw: unknown) {
 }
 
 /** 전달된 편집 복사본으로 HTTP(S) 요청 한 건을 보냅니다. 원문 오류·주소·인증값을 기록하지 않습니다. */
-export async function executeHttp(input: unknown, receiveBinary?: (bytes: Buffer, disposition: string | undefined) => void): Promise<HttpResponse> {
+export async function executeHttp(input: unknown, receiveBinary?: (bytes: Buffer, disposition: string | undefined) => void, signal?: AbortSignal): Promise<HttpResponse> {
+  if (signal?.aborted) { throw new WorkspaceError('HTTP_CANCELLED') }
   const data = object(input, ['method', 'url', 'headers', 'body'])
   text(data.method); text(data.url)
   if (!METHODS.includes(data.method) || data.url.length > 32768 || !Array.isArray(data.headers) || data.headers.length > 100) {
@@ -96,10 +97,15 @@ export async function executeHttp(input: unknown, receiveBinary?: (bytes: Buffer
       reject(new WorkspaceError('HTTP_TIMEOUT', 'HTTP 요청 시간이 초과됐습니다.'))
       outbound?.destroy()
     }, 30_000)
-    const fail = () => { clearTimeout(timeout); reject(new WorkspaceError('HTTP_NETWORK_FAILED', '서버에 연결하거나 응답을 읽을 수 없습니다. 주소, 네트워크, 인증서를 확인해 주세요.')) }
+    const fail = () => {
+      clearTimeout(timeout)
+      reject(signal?.aborted
+        ? new WorkspaceError('HTTP_CANCELLED')
+        : new WorkspaceError('HTTP_NETWORK_FAILED', '서버에 연결하거나 응답을 읽을 수 없습니다. 주소, 네트워크, 인증서를 확인해 주세요.'))
+    }
     try {
       const send = url.protocol === 'https:' ? httpsRequest : httpRequest
-      outbound = send(url, { method, headers, agent: false, maxHeaderSize: 16 * 1024,
+      outbound = send(url, { method, headers, signal, agent: false, maxHeaderSize: 16 * 1024,
         ...(url.protocol === 'https:' ? { rejectUnauthorized: true } : {}) }, response => {
         const chunks: Buffer[] = []
         let sizeBytes = 0

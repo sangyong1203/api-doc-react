@@ -81,8 +81,8 @@ export function RequestToolbar({ request, collectionName, folderName, dirty, run
         </div>
         <div className="request-run-controls">
           {running ? (
-            <Button className="request-send text-xs" variant="outline" disabled={fileWorkspace} onClick={onCancel}>
-              {fileWorkspace ? '실행 중…' : <><Square aria-hidden="true" />취소</>}
+            <Button className="request-send text-xs" variant="outline" onClick={onCancel}>
+              <Square aria-hidden="true" />취소
             </Button>
           ) : (
             <Button className="request-send text-xs" onClick={onRun} disabled={!request.url.trim() || runBlocked}>

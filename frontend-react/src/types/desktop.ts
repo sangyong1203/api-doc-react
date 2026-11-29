@@ -7,6 +7,7 @@ export type DesktopBridge = {
   personal: Pick<DesktopDataApi['personal'], 'history' | 'historyEntry' | 'environmentSelection'>
   http: {
     execute: (request: DesktopRequest<ExecuteHttp>) => Promise<DesktopResult<HttpResponse>>
+    cancel: (request: DesktopRequest<Pick<ExecuteHttp, 'handle' | 'executionId'>>) => Promise<DesktopResult<boolean>>
     saveResponse: (request: DesktopRequest<SaveHttpResponse>) => Promise<DesktopResult<HttpSaveStatus>>
   }
   versions: Readonly<{ electron: string; node: string; chrome: string }>

@@ -68,7 +68,7 @@ function registerWorkspaceIpc() {
       })
     })
   }
-  for (const [channel, operation] of [['personal:history', 'history'], ['personal:history-entry', 'historyEntry'], ['personal:environment-selection', 'environmentSelection']] as const) {
+  for (const [channel, operation] of [['personal:history', 'history'], ['personal:history-entry', 'historyEntry'], ['personal:environment-selection', 'environmentSelection'], ['http:cancel', 'cancelHttp']] as const) {
     ipcMain.handle(channel, (event, request: unknown) => {
       const trusted = !closeInProgress && isTrustedIpcSender(event, mainWindow?.webContents ?? null, devUrl)
       const owner = { windowId: event.sender.id, frame: event.senderFrame! }

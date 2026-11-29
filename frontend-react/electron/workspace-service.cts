@@ -42,7 +42,7 @@ export class WorkspaceService {
   private readonly connections = new Map<string, Connection>()
   private readonly selecting = new Set<number>()
   private readonly writes = new Set<Promise<unknown>>()
-  private readonly runningHttp = new Set<number>()
+  private readonly runningHttp = new Map<number, { handle: unknown; executionId: unknown; controller: AbortController }>()
   private readonly savingResponses = new Set<number>()
   private readonly binaryResponses = new Map<string, { handle: string; bytes: Buffer; filename: string }>()
   private readonly results = new Map<string, CommittedWorkspace>()
@@ -54,6 +54,9 @@ export class WorkspaceService {
     }
   }
   private releaseConnection(handle: string): void {
+    const owner = this.connections.get(handle)?.owner
+    const running = owner && this.runningHttp.get(owner.windowId)
+    if (running?.handle === handle) { running.controller.abort() }
     this.connections.delete(handle)
     for (const [id, response] of this.binaryResponses) {
       if (response.handle === handle) { this.binaryResponses.delete(id) }
@@ -156,11 +159,13 @@ export class WorkspaceService {
     return { localFolderId: connection.localFolderId, workspaceId: connection.workspaceId }
   }
   async executeHttp(owner: WorkspaceOwner, input: unknown) {
-    const data = object(input, ['handle', 'apiId', 'method', 'url', 'headers', 'body'])
+    const data = object(input, ['handle', 'apiId', 'method', 'url', 'headers', 'body', 'executionId'])
     uuid(data.apiId)
+    uuid(data.executionId)
     this.connection(owner, data.handle)
     if (this.runningHttp.has(owner.windowId)) { throw new WorkspaceError('BUSY', '이미 실행 중인 HTTP 요청이 있습니다.') }
-    this.runningHttp.add(owner.windowId)
+    const controller = new AbortController()
+    this.runningHttp.set(owner.windowId, { handle: data.handle, executionId: data.executionId, controller })
     try {
       const snapshot = await this.snapshot(owner, { handle: data.handle })
       this.connection(owner, data.handle)
@@ -168,7 +173,7 @@ export class WorkspaceService {
       let binary: { bytes: Buffer; filename: string } | undefined
       const result = await executeHttp({ method: data.method, url: data.url, headers: data.headers, body: data.body }, (bytes, disposition) => {
         binary = { bytes, filename: responseFilename(disposition) }
-      })
+      }, controller.signal)
       const { connection } = this.connection(owner, data.handle)
       if (binary) {
         const downloadId = randomUUID()
@@ -179,6 +184,15 @@ export class WorkspaceService {
       }
       return result
     } finally { this.runningHttp.delete(owner.windowId) }
+  }
+  cancelHttp(owner: WorkspaceOwner, input: unknown) {
+    const { handle, executionId } = object(input, ['handle', 'executionId'])
+    uuid(executionId)
+    this.connection(owner, handle)
+    const running = this.runningHttp.get(owner.windowId)
+    if (!running || running.handle !== handle || running.executionId !== executionId) { return false }
+    running.controller.abort()
+    return true
   }
   async saveHttpResponse(owner: WorkspaceOwner, input: unknown, selectPath: (filename: string) => Promise<string | null>, confirmOverwrite: () => Promise<boolean>) {
     const { handle, downloadId } = object(input, ['handle', 'downloadId'])

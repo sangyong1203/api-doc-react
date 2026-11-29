@@ -629,8 +629,14 @@ try {
   })
   assert.ok(!wal?.includes(secretFixture))
   let receivedRequest
+  let slowConnectionClosed = false
   const httpServer = createServer((request, response) => {
     receivedRequest = { url: request.url, method: request.method, authorized: request.headers.authorization === `Bearer ${secretFixture}` }
+    if (request.url === '/cancel-test') {
+      response.once('close', () => { slowConnectionClosed = true })
+      response.writeHead(200, { 'content-type': 'text/plain' }).write('partial')
+      return
+    }
     if (request.url === '/response-json') {
       response.writeHead(200, { 'content-type': 'application/json' }).end('{"id":9007199254740993,"items":[]}')
       return
@@ -647,6 +653,14 @@ try {
   httpServer.listen(0, '127.0.0.1')
   await once(httpServer, 'listening')
   try {
+    await input(`${visible} .url-input`, `http://127.0.0.1:${httpServer.address().port}/cancel-test`)
+    await click(`${visible} .request-send`)
+    for (let attempt = 0; attempt < 100 && receivedRequest?.url !== '/cancel-test'; attempt++) { await delay(50) }
+    assert.equal(receivedRequest?.url, '/cancel-test')
+    await click(`${visible} .request-send`)
+    await wait(`document.querySelector('${visible}')?.textContent.includes('실행이 취소되었습니다')`)
+    for (let attempt = 0; attempt < 100 && !slowConnectionClosed; attempt++) { await delay(50) }
+    assert.equal(slowConnectionClosed, true)
     await input(`${visible} .url-input`, `http://127.0.0.1:${httpServer.address().port}/{{route}}`)
     await click(`${visible} .request-send`)
     await wait(`document.querySelector('${visible} .response-metrics')?.textContent.includes('422')`)
@@ -693,7 +707,10 @@ try {
     assert.equal(JSON.parse(await readFile(variableFile, 'utf8')).url, '{{baseUrl}}/{{route}}')
     await input(`${visible} .url-input`, '{{baseUrl}}/{{route}}')
     console.log('HTTP UI passed: unsaved URL, selected preset, live authentication and original 422 response.')
-  } finally { await new Promise(resolve => httpServer.close(resolve)) }
+  } finally {
+    httpServer.closeAllConnections()
+    await new Promise(resolve => httpServer.close(resolve))
+  }
   await openEnvironmentSettings()
   assert.equal(await renderer.evaluate(`document.querySelector(${JSON.stringify(secretInput)}).value`), '')
   assert.match(await renderer.evaluate(`document.querySelector(${JSON.stringify(secretInput)}).placeholder`), /설정됨/)

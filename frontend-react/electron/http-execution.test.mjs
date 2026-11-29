@@ -7,6 +7,30 @@ import { Buffer } from 'node:buffer'
 
 const { executeHttp } = createRequire(import.meta.url)('../dist-electron/electron/http-execution.cjs')
 
+test('30초 타임아웃과 연결 단절을 구분한다', async t => {
+  const server = createServer((request, response) => {
+    if (request.url === '/disconnect') { response.destroy(); return }
+    response.writeHead(200).write('partial')
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => {
+    server.closeAllConnections()
+    return new Promise(resolve => server.close(resolve))
+  })
+  const base = `http://127.0.0.1:${server.address().port}`
+  const input = { method: 'GET', headers: [], body: { format: 'none', text: '' } }
+  await assert.rejects(executeHttp({ ...input, url: base + '/disconnect' }), { code: 'HTTP_NETWORK_FAILED' })
+
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const requestStarted = once(server, 'request')
+  const timedOut = assert.rejects(executeHttp({ ...input, url: base + '/slow' }), { code: 'HTTP_TIMEOUT' })
+  await requestStarted
+  t.mock.timers.tick(30_000)
+  await timedOut
+  t.mock.timers.reset()
+})
+
 test('응답 형식, 원본 크기, 수신 완료 시간 및 8 MiB 경계를 확인한다', async t => {
   const limit = 8 * 1024 * 1024
   const json = '{"id":9007199254740993,"message":"한글"}'
