@@ -266,6 +266,58 @@ try {
   await input(`${visible} .collection-search`, 'no-matching-api')
   await wait(`document.querySelectorAll('${visible} .collection-request').length === 0`)
   await input(`${visible} .collection-search`, '')
+  // 요청 편집기에서 작성한 순서와 값이 공유 파일과 새 화면에서 같은지 확인합니다.
+  const editorUrl = '/file-api-search/{robotId}'
+  await selectOption(`${visible} .method-select`, 'PUT')
+  await input(`${visible} .url-input`, editorUrl)
+  function sectionButton(section) {
+    return `${visible} .request-section-trigger[id$="-trigger-${section}"]`
+  }
+  function requestField(label, index, property) {
+    return `${visible} .request-section-content[data-state="active"] [aria-label="${label} ${index + 1}행 ${property}"]`
+  }
+  const fieldCases = [
+    { section: 'path', label: 'Path params', fields: [['robotId', '42', true]] },
+    { section: 'query', label: 'Query params', fields: [['tag', 'first', true], ['tag', 'second', false], ['tag', 'third', true]] },
+    { section: 'headers', label: 'Request headers', fields: [['X-Tag', 'one', true], ['X-Tag', 'two', false], ['X-Tag', 'three', true]] },
+  ]
+  for (const { section, label, fields } of fieldCases) {
+    await click(sectionButton(section))
+    for (const [index, [key, value, enabled]] of fields.entries()) {
+      await click(`${visible} .request-section-content[data-state="active"] .response-add-field`)
+      await input(requestField(label, index, '키'), key)
+      await input(requestField(label, index, '값'), value)
+      if (!enabled) { await click(requestField(label, index, '사용')) }
+    }
+  }
+  await click(`${visible} .request-save`)
+  await wait(`document.querySelector('${visible} .request-validation-error')?.textContent === '저장했습니다.'`)
+  const editedApi = JSON.parse(await readFile(newFile, 'utf8'))
+  assert.equal(editedApi.method, 'PUT')
+  assert.equal(editedApi.url, editorUrl)
+  const editedValues = editedApi.presets.find(preset => preset.id === editedApi.defaultPresetId).values
+  for (const { section, fields } of fieldCases) {
+    assert.deepEqual(editedApi.request[section].map(field => {
+      const { value, enabled } = editedValues[section][field.id]
+      return [field.name, value, enabled]
+    }), fields)
+  }
+  await renderer.send('Page.reload')
+  await wait(`document.querySelector('${visible} .workspace-storage-badge')?.textContent === '샘플 · 메모리'`)
+  await openFolder(folder)
+  await click(`${visible} .collection-api-row:has(button[aria-label="이름 바꾼 파일 API 메뉴"]) .collection-request`)
+  assert.equal(await renderer.evaluate(`document.querySelector('${visible} .method-select').textContent.trim()`), 'PUT')
+  assert.equal(await renderer.evaluate(`document.querySelector('${visible} .url-input').value`), editorUrl)
+  for (const { section, label, fields } of fieldCases) {
+    await click(sectionButton(section))
+    for (const [index, [key, value, enabled]] of fields.entries()) {
+      const readField = (property, expression) => renderer.evaluate(`document.querySelector(${JSON.stringify(requestField(label, index, property))})${expression}`)
+      assert.equal(await readField('키', '.value'), key)
+      assert.equal(await readField('값', '.value'), value)
+      assert.equal(await readField('사용', ".getAttribute('aria-checked')"), String(enabled))
+    }
+  }
+  console.log('Request editor UI passed: method, URL, path, duplicate query/headers, order and enabled values after reopen.')
   await menu('이름 바꾼 파일 API', '삭제')
   await click('.collection-delete-dialog .collection-dialog-actions button:last-child')
   await wait("!document.querySelector('.collection-delete-dialog')")
