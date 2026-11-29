@@ -349,6 +349,32 @@
         "required": ["id", "name", "enabled", "value"]
       }
     },
+    "authReference": { "type": "string", "pattern": "^\\{\\{[^{}\\r\\n]+\\}\\}$" },
+    "requestAuth": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["kind"],
+          "properties": { "kind": { "const": "none" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["kind", "token"],
+          "properties": { "kind": { "const": "bearer" }, "token": { "$ref": "#/definitions/authReference" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["kind", "username", "password"],
+          "properties": {
+            "kind": { "const": "basic" }, "username": { "$ref": "#/definitions/authReference" }, "password": { "$ref": "#/definitions/authReference" }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["kind", "name", "value", "location"],
+          "properties": {
+            "kind": { "const": "apiKey" }, "name": { "type": "string", "minLength": 1 },
+            "value": { "$ref": "#/definitions/authReference" }, "location": { "enum": ["header", "query"] }
+          }
+        }
+      ]
+    },
     "request": {
       "type": "object",
       "additionalProperties": false,
@@ -376,6 +402,9 @@
         },
         "variables": {
           "$ref": "#/definitions/variableList"
+        },
+        "auth": {
+          "$ref": "#/definitions/requestAuth"
         }
       },
       "required": [

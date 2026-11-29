@@ -33,7 +33,7 @@ export function RequestVariablesEditor({ request, environment, onChange }: {
     {!prepared.request ? <p className="request-variable-error text-sm text-error" role="status">{prepared.error}</p>
       : <details className="request-variable-preview">
         <summary>치환 결과</summary>
-        <pre className="request-variable-output whitespace-pre-wrap break-all text-xs">{prepared.url}{prepared.request.headers.filter(row => row.enabled).map(row => `\n${row.name}: ${row.value}`).join('')}{prepared.body ? `\n\n${prepared.body}` : ''}</pre>
+        <pre className="request-variable-output whitespace-pre-wrap break-all text-xs">{prepared.preview.url}{prepared.preview.headers.filter(row => row.enabled).map(row => `\n${row.name}: ${row.value}`).join('')}{prepared.body ? `\n\n${prepared.body}` : ''}</pre>
       </details>}
   </div>
 }

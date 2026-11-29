@@ -82,7 +82,7 @@ export type SharedValues = {
 export type SharedField = { id: string; name: string; type: import('../features/workspace/types.js').FieldType; required: boolean; description: string; arrayFormat?: 'repeat' | 'comma' }
 export type SharedApi = {
   formatVersion: 1; id: string; name: string; method: import('../features/workspace/types.js').HttpMethod; url: string
-  request: { path: SharedField[]; query: SharedField[]; headers: SharedField[]; variables?: SharedVariable[]; body: { format: import('../features/workspace/types.js').RequestBodyFormat; json: import('../features/workspace/types.js').BodyField[]; multipart: SharedField[]; urlencoded?: SharedField[] } }
+  request: { path: SharedField[]; query: SharedField[]; headers: SharedField[]; variables?: SharedVariable[]; auth?: import('../features/workspace/types.js').RequestAuth; body: { format: import('../features/workspace/types.js').RequestBodyFormat; json: import('../features/workspace/types.js').BodyField[]; multipart: SharedField[]; urlencoded?: SharedField[] } }
   response: { success: import('../features/workspace/types.js').BodyField[]; errors: import('../features/workspace/types.js').ErrorResponseExample[] }
   documentation: { description: string; requestExample: string; responseExample: string }
   defaultPresetId: string

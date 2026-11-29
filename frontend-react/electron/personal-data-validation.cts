@@ -150,12 +150,34 @@ function validateVariables(input: unknown) {
   }
 }
 
+function validateAuth(input: unknown, strict: boolean) {
+  const value = map(input)
+  const reference = (input: unknown) => {
+    text(input)
+    requireData((!strict && input === '') || /^\{\{[^{}\r\n]+\}\}$/.test(input) && input.slice(2, -2).trim().length > 0)
+  }
+  switch (value.kind) {
+    case 'none': object(value, ['kind']); return
+    case 'bearer': object(value, ['kind', 'token']); reference(value.token); return
+    case 'basic': object(value, ['kind', 'username', 'password']); reference(value.username); reference(value.password); return
+    case 'apiKey':
+      object(value, ['kind', 'name', 'value', 'location'])
+      choice(value.location, ['header', 'query']); text(value.name); reference(value.value)
+      requireData((!strict && value.name === '') || (value.location === 'header'
+        ? /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(value.name)
+        : value.name.trim() === value.name && value.name !== '' && [...value.name].every(character => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127)))
+      return
+    default: throw new PersonalDatabaseError('INVALID_REQUEST')
+  }
+}
+
 function common(value: unknown, strict: boolean, ids = new Set<string>()): CommonSpec {
   const data = object(value, ['method', 'url', 'request', 'response', 'documentation'])
   choice(data.method, ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']); text(data.url)
   if (strict) { requireData(data.url.trim().length > 0) }
-  const request = object(data.request, ['path', 'query', 'headers', 'body', 'variables'], ['path', 'query', 'headers', 'body'])
+  const request = object(data.request, ['path', 'query', 'headers', 'body', 'variables', 'auth'], ['path', 'query', 'headers', 'body'])
   if (Object.hasOwn(request, 'variables')) { validateVariables(request.variables) }
+  if (Object.hasOwn(request, 'auth')) { validateAuth(request.auth, strict) }
   const body = object(request.body, ['format', 'json', 'multipart', 'urlencoded'], ['format', 'json', 'multipart'])
   choice(body.format, ['none', 'json', 'text', 'urlencoded', 'multipart'])
   const requestSpec: RequestSpec = {

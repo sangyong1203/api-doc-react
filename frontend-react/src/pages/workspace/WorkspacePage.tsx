@@ -637,17 +637,17 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
     }
     const prepared = prepareRequest(activeTab.request, activeEnvironment?.variables)
     if (!prepared.request) { setRequestError({ id: activeTab.request.id, message: prepared.error }); return }
-    const { request, query } = prepared
+    const { request, preview } = prepared
     setRequestError(null)
     // 실행 이후 편집과 독립적으로 당시 본문·파라미터·헤더를 유지합니다.
     const requestSnapshot = {
-      requestUrl: prepared.url,
+      requestUrl: preview.url,
       bodyFormat: request.bodyFormat,
       body: prepared.body,
       pathParams: copyActiveFields(request.pathParams),
-      queryParams: query.fields,
-      queryString: query.queryString,
-      headers: copyActiveFields(request.headers),
+      queryParams: preview.query.fields,
+      queryString: preview.query.queryString,
+      headers: copyActiveFields(preview.headers),
     }
     updateTab(request.id, (tab) => ({ ...tab, execution: { status: 'running' }, requestSnapshot }))
     const timer = setTimeout(() => {

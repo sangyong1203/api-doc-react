@@ -1,6 +1,6 @@
 import test from 'node:test'
 import { prepareRequest } from './requestVariables.ts'
-import { File } from 'node:buffer'
+import { Buffer, File } from 'node:buffer'
 import assert from 'node:assert/strict'
 import { getRequestBody, addBodyField, arrayPlaceholder, changeBodyFieldType, hasChildFields, createMultipartForm, describeMultipart, withDefaultBodyView, createRequestUrl, serializeQuery, queryFieldError, validateRequest, validateMultipart, fieldValueError, importBody, parseFieldValue, serializeBody, validateStructure } from './requestSchema.ts'
 import { applyPayload, copyPayload } from '../payload-presets/types.ts'
@@ -302,4 +302,23 @@ test('변수 치환은 세트 → API → 환경을 적용하고 템플릿 원�
   assert.match(prepareRequest(request, [...environment, variable('count', 'bad')]).error, /number/)
   assert.match(prepareRequest(request, [...environment, { ...variable('tag', ''), secret: true }]).error, /비밀값 미설정/)
   assert.equal(prepareRequest({ ...request, method: 'HEAD' }, environment.filter(variable => variable.name !== 'count')).body, '')
+})
+test('인증 참조를 요청에 적용하고 미리보기에는 자동 생성한 인증값을 숨긴다', () => {
+  const request = { method: 'GET', url: 'https://example.invalid/items', pathParams: [], queryParams: [], headers: [], body: '', errorResponses: [] }
+  const vars = [['token', 'sample-token'], ['user', 'user'], ['password', 'sample-password'], ['key', 'a +&']].map(([name, value]) => ({ name, value, enabled: true }))
+  const bearer = prepareRequest({ ...request, auth: { kind: 'bearer', token: '{{token}}' } }, vars)
+  assert.equal(bearer.request.headers[0].value, 'Bearer sample-token')
+  assert.equal(bearer.preview.headers[0].value, '[인증값 숨김]')
+  const basic = prepareRequest({ ...request, auth: { kind: 'basic', username: '{{user}}', password: '{{password}}' } }, vars)
+  assert.equal(basic.request.headers[0].value, `Basic ${Buffer.from('user:sample-password').toString('base64')}`)
+  const auth = { kind: 'apiKey', name: 'key', value: '{{key}}', location: 'query' }
+  const query = prepareRequest({ ...request, auth }, vars)
+  assert.equal(query.url, 'https://example.invalid/items?key=a%20%2B%26')
+  assert.ok(!query.preview.url.includes('a%20%2B%26'))
+  assert.equal(prepareRequest({ ...request, auth: { ...auth, location: 'header' } }, vars).request.headers[0].value, 'a +&')
+  assert.match(prepareRequest({ ...request, url: `${request.url}?%6bey=existing`, auth }, vars).error, /Query.*이미 있습니다/)
+  assert.match(prepareRequest({ ...request, headers: [{ name: 'authorization', value: 'existing', enabled: true }], auth: { kind: 'bearer', token: '{{token}}' } }, vars).error, /Header.*이미 있습니다/)
+  assert.match(prepareRequest({ ...request, auth: { kind: 'bearer', token: 'actual-value' } }, vars).error, /변수명/)
+  assert.match(prepareRequest({ ...request, auth: { kind: 'bearer', token: '{{missing}}' } }, vars).error, /설정되지 않았습니다/)
+  assert.equal(prepareRequest({ ...request, auth: { kind: 'none' } }, vars).request.headers.length, 0)
 })

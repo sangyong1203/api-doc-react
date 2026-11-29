@@ -28,6 +28,11 @@ export type ErrorResponseExample = {
 }
 
 export type RequestBodyFormat = 'none' | 'json' | 'text' | 'urlencoded' | 'multipart'
+export type RequestAuth =
+  | { kind: 'none' }
+  | { kind: 'bearer'; token: string }
+  | { kind: 'basic'; username: string; password: string }
+  | { kind: 'apiKey'; name: string; value: string; location: 'header' | 'query' }
 
 export type SampleRequest = {
   id: string
@@ -41,6 +46,7 @@ export type SampleRequest = {
   queryParams: RequestField[]
   headers: RequestField[]
   apiVariables?: RequestField[]
+  auth?: RequestAuth
   presetVariables?: RequestField[]
   body: string
   bodyFormat?: RequestBodyFormat

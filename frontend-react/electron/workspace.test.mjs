@@ -262,6 +262,21 @@ test('환경 선택은 개인 설정에만 저장하며 환경의 선언된 비�
   assert.equal((await f.service.snapshot(f.owner, { handle })).revision, snapshot.revision)
 })
 
+test('인증 설정에는 변수 참조를 저장하고 리터럴 인증값은 파일과 이력에 기록하지 않는다', async t => {
+  const f = await saveFixture(t)
+  const candidate = JSON.parse(f.payload.changes[0].json)
+  candidate.request.auth = { kind: 'basic', username: '{{user}}', password: 'literal-password' }
+  const payload = { ...f.payload, changes: [{ ...f.payload.changes[0], json: JSON.stringify(candidate) }] }
+  await assert.rejects(f.service.commit(f.owner, payload), code('DOCUMENT_INVALID'))
+  assert.equal((await f.service.snapshot(f.owner, { handle: payload.handle })).revision, f.opened.snapshot.revision)
+  candidate.request.auth.password = '{{password}}'
+  const result = await f.service.commit(f.owner, { ...payload, operationId: randomUUID(), changes: [{ ...payload.changes[0], json: JSON.stringify(candidate) }] })
+  assert.equal(result.history, 'recorded')
+  const history = await f.service.history(f.owner, { handle: payload.handle, apiId: candidate.id, beforeId: null, limit: 20 })
+  const entry = await f.service.historyEntry(f.owner, { handle: payload.handle, apiId: candidate.id, historyId: history.items[0].id })
+  assert.deepEqual(JSON.parse(entry.json).common.request.auth, candidate.request.auth)
+})
+
 test('Main 파일 저장·상태 조회·SQLite 이력·재열기에서 현재 API/선택 세트 문맥이 일치한다', async t => {
   const f = await saveFixture(t)
   f.payload.selectedPresetId = f.api.presets.find(preset => preset.id !== f.api.defaultPresetId).id

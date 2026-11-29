@@ -14,6 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import type { BodyField, ErrorResponseExample, FieldSpec, RequestField, SampleRequest } from '@/features/workspace/types'
 import type { Environment } from '@/features/environments/types'
 import { RequestVariablesEditor } from './RequestVariablesEditor'
+import { RequestAuthEditor } from './RequestAuthEditor'
 
 
 type RequestEditorProps = {
@@ -260,6 +261,7 @@ export function RequestEditor({ request, onChange, payloadPicker, documentationE
         ? Boolean((request.bodyFormat === 'urlencoded' ? request.urlencodedFields : request.multipartFields)?.some(field => field.enabled && field.name.trim()))
         : Boolean(request.body.trim()) || Boolean(request.schema?.body.length) },
     { value: 'headers', label: 'Headers', hasData: request.headers.some((field) => field.enabled && field.name.trim()) },
+    { value: 'auth', label: 'Auth', hasData: Boolean(request.auth && request.auth.kind !== 'none') },
     { value: 'response', label: 'Response', hasData: Boolean(request.responseFields?.length) || request.errorResponses.length > 0 },
     { value: 'documentation', label: 'Docs', hasData: Boolean(request.documentation && Object.values(request.documentation).some((value) => value.trim())) },
     { value: 'variables', label: '변수', hasData: Boolean(request.apiVariables?.length || request.presetVariables?.length) },
@@ -366,6 +368,9 @@ export function RequestEditor({ request, onChange, payloadPicker, documentationE
             </TabsContent>
             <TabsContent className="request-section-content overflow-auto" value="variables">
               <RequestVariablesEditor request={request} environment={environment} onChange={onChange} />
+            </TabsContent>
+            <TabsContent className="request-section-content overflow-auto" value="auth">
+              <RequestAuthEditor request={request} environment={environment} onChange={onChange} />
             </TabsContent>
           </Tabs>
         </CardContent>

@@ -51,7 +51,7 @@ export function decodeFolderWorkspace(connection: WorkspaceConnection, snapshot:
     const selected = presetsByApi[id].find(preset => preset.id === api.defaultPresetId)!
     // 세트 값에 공통 행 이름을 붙여 기존 입력·전환 처리에 전달합니다.
     return { id, name: api.name, ...locations.get(id)!, method: api.method, url: api.url, documentation: api.documentation,
-      apiVariables: api.request.variables, presetVariables: selected.values.presetVariables,
+      apiVariables: api.request.variables, presetVariables: selected.values.presetVariables, auth: api.request.auth,
       pathParams: rows(api.request.path, api.presets.find(p => p.id === selected.id)!.values.path),
       queryParams: rows(api.request.query, api.presets.find(p => p.id === selected.id)!.values.query),
       headers: rows(api.request.headers, api.presets.find(p => p.id === selected.id)!.values.headers),
@@ -112,6 +112,7 @@ export function encodeApiEdit(snapshot: WorkspaceSnapshot, request: SampleReques
   return { formatVersion: 1, id: api.id, name: api.name, method: request.method, url: request.url,
     request: { path: request.pathParams.map(row => spec(row, false, true)), query: request.queryParams.map(row => spec(row, true)), headers: request.headers.map(row => spec(row)),
       ...(request.apiVariables === undefined ? {} : { variables: request.apiVariables }),
+      ...(request.auth === undefined ? {} : { auth: request.auth }),
       body: { format: request.bodyFormat ?? 'json', json: body.map(({ id, name, type, required, description, parentId }) => ({ id, name, type, required, description, parentId })), multipart: (request.multipartFields ?? []).map(row => spec(row)),
         ...(request.urlencodedFields === undefined ? {} : { urlencoded: request.urlencodedFields.map(row => spec(row)) }) } },
     response: { success: (request.responseFields ?? []).map(({ id, name, type, required, description, parentId }) => ({ id, name, type, required, description, parentId })),

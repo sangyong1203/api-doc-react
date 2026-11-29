@@ -1,5 +1,6 @@
 import type { RequestField, SampleRequest } from '../workspace/types'
 import { createRequestUrl, getRequestBody, serializeQuery, validateRequest } from './requestSchema.ts'
+import { buildRequestAuth } from './requestAuth.ts'
 
 type Variable = Pick<RequestField, 'name' | 'enabled' | 'value'> & { secret?: true }
 
@@ -68,8 +69,17 @@ export function prepareRequest(request: SampleRequest, environment: readonly Var
     if (unresolved.size) { return { error: [...unresolved].join(' · ') } as const }
     const error = validateRequest(resolved)
     if (error) { return { error } as const }
+    let auth: ReturnType<typeof buildRequestAuth>
+    try { auth = buildRequestAuth(resolved, variables) }
+    catch (error) { return { error: error instanceof Error ? error.message : 'Auth 설정을 확인하세요.' } as const }
+    const masked = auth && { ...auth.field, value: '[인증값 숨김]' }
+    const previewHeaders = auth?.location === 'header' && masked ? [...resolved.headers, masked] : resolved.headers
+    const previewQuery = serializeQuery(auth?.location === 'query' && masked ? [...resolved.queryParams, masked] : resolved.queryParams, resolved.schema?.fields)
+    if (auth?.location === 'header') { resolved.headers = [...resolved.headers, auth.field] }
+    if (auth?.location === 'query') { resolved.queryParams = [...resolved.queryParams, auth.field] }
     const query = serializeQuery(resolved.queryParams, resolved.schema?.fields)
-    return { request: resolved, url: createRequestUrl(resolved.url, query.queryString), query, body: getRequestBody(resolved) } as const
+    return { request: resolved, url: createRequestUrl(resolved.url, query.queryString), query, body: getRequestBody(resolved),
+      preview: { url: createRequestUrl(resolved.url, previewQuery.queryString), headers: previewHeaders, query: previewQuery } } as const
   } catch (error) {
     return { error: error instanceof SyntaxError ? 'JSON 본문 형식을 확인하세요.' : '치환한 요청값의 형식을 확인하세요.' } as const
   }
