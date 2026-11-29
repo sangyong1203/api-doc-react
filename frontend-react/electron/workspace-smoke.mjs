@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createServer } from 'node:http'
+import { Buffer } from 'node:buffer'
 import { once } from 'node:events'
 import { promisify } from 'node:util'
 import { mkdtemp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
@@ -370,6 +371,34 @@ try {
   const storedMultipart = await saveBody('multipart')
   assert.deepEqual(Object.values(storedMultipart.values.multipart), [{ enabled: true }])
   assert.ok(!(await readFile(newFile, 'utf8')).includes(path.basename(apiFile)))
+  let sentMultipart
+  const uploadServer = createServer(async (request, response) => {
+    const chunks = []
+    for await (const chunk of request) { chunks.push(chunk) }
+    sentMultipart = { contentType: request.headers['content-type'], body: Buffer.concat(chunks) }
+    response.writeHead(204).end()
+  })
+  uploadServer.listen(0, '127.0.0.1')
+  await once(uploadServer, 'listening')
+  try {
+    await input(`${visible} .url-input`, `http://127.0.0.1:${uploadServer.address().port}/upload`)
+    await click(`${visible} .request-send`)
+    await wait(`document.querySelector('${visible} .response-metrics')?.textContent.includes('204')`)
+    assert.match(sentMultipart.contentType, /^multipart\/form-data; boundary=/)
+    const form = await new Response(sentMultipart.body, { headers: { 'content-type': sentMultipart.contentType } }).formData()
+    const attachment = form.get('attachment')
+    assert.equal(attachment.name, path.basename(apiFile))
+    assert.deepEqual(Buffer.from(await attachment.arrayBuffer()), await readFile(apiFile))
+    await click(`${visible} .response-view-tabs [role="tab"][id$="-trigger-headers"]`)
+    assert.ok((await renderer.evaluate(`document.querySelector('${visible} [aria-label="Request Headers"]').textContent`)).includes(sentMultipart.contentType))
+    await click(`${visible} .response-view-tabs [role="tab"][id$="-trigger-payload"]`)
+    const sentPreview = await renderer.evaluate(`document.querySelector('${visible} [aria-label="실행 당시 Request Body"] code').textContent`)
+    assert.deepEqual(JSON.parse(sentPreview)[0].file, { name: path.basename(apiFile), size: attachment.size })
+    assert.ok((await renderer.evaluate(`document.querySelector('${visible} .response-view-content[data-state="active"] .request-snapshot-notice').textContent`)).includes(`전송한 본문 ${sentMultipart.body.length} B`))
+    assert.equal(JSON.parse(await readFile(newFile, 'utf8')).url, editorUrl)
+    await input(`${visible} .url-input`, editorUrl)
+    console.log('Multipart UI passed: selected file byte-for-byte, generated boundary, metadata-only preview.')
+  } finally { await new Promise(resolve => uploadServer.close(resolve)) }
   await selectOption(formatTrigger, '없음')
   await saveBody('none')
   await renderer.send('Page.reload')

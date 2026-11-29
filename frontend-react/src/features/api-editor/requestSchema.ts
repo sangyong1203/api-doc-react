@@ -231,12 +231,29 @@ export function createMultipartForm(request: SampleRequest): FormData {
   return form
 }
 
-// 샘플 실행에는 파일 본문 대신 메타데이터 복사본만 표시합니다.
+/** 선택한 File의 바이트만 실행 IPC에 전달합니다. 경로나 파일 객체는 포함하지 않습니다. */
+export async function createMultipartParts(request: SampleRequest): Promise<import('@/types/desktopData').HttpMultipartPart[]> {
+  const entries = [...createMultipartForm(request).entries()]
+  let bytes = 0
+  for (const [, value] of entries) {
+    bytes += typeof value === 'string' ? new TextEncoder().encode(value).byteLength : value.size
+    if (bytes > 8 * 1024 * 1024) { throw new Error('요청 본문이 8 MiB를 초과했습니다.') }
+  }
+  if (entries.length > 256) { throw new Error('Multipart 필드는 최대 256개까지 전송할 수 있습니다.') }
+  try {
+    return await Promise.all(entries.map(async ([name, value]) => typeof value === 'string'
+      ? { kind: 'text', name, value }
+      : { kind: 'file', name, filename: value.name, contentType: value.type, bytes: new Uint8Array(await value.arrayBuffer()) }))
+  } catch { throw new Error('선택한 파일을 읽지 못했습니다. 파일을 다시 선택해 주세요.') }
+}
+
+// 전송하는 행만 보여주고, 파일 본문 대신 이름과 크기를 표시합니다.
 export function describeMultipart(request: SampleRequest): string {
-  return JSON.stringify((request.multipartFields ?? []).filter((field) => field.enabled).map((field) => {
+  return JSON.stringify((request.multipartFields ?? []).filter(field => field.enabled &&
+    (request.schema?.fields[field.id]?.type !== 'file' || request.multipartFiles?.[field.id])).map((field) => {
     const type = request.schema?.fields[field.id]?.type ?? 'string'
     const selected = request.multipartFiles?.[field.id]?.file
-    return type === 'file' ? { key: field.name, type, file: selected ? { name: selected.name, size: selected.size, contentType: selected.type } : null }
+    return type === 'file' ? { key: field.name, type, file: selected ? { name: selected.name, size: selected.size } : null }
       : { key: field.name, type, value: field.value }
   }), null, 2)
 }

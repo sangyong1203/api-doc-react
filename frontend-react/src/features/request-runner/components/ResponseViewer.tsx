@@ -61,7 +61,7 @@ export function ResponseViewer({ execution, requestSnapshot, live }: ResponseVie
                   <h3 className="exchange-data-title border-b border-border pb-2 text-xs font-medium text-muted-foreground">Response Headers</h3>
                   <pre className="response-code"><code>{execution.status === 'complete' ? execution.response.headers || '(없음)' : '응답 헤더가 없습니다.'}</code></pre>
                 </section>
-                <p className="request-snapshot-notice">{live ? '준비된 요청과 서버 응답입니다. 자동 헤더는 생략하고 비밀값은 가립니다.' : '준비된 샘플 요청과 예시 응답입니다.'}</p>
+                <p className="request-snapshot-notice">{live ? '요청 헤더와 서버 응답입니다. 연결용 헤더는 생략하고 비밀값은 가립니다.' : '준비된 샘플 요청과 예시 응답입니다.'}</p>
               </div>
             </TabsContent>
             <TabsContent className="response-view-content" value="payload">
@@ -82,7 +82,9 @@ export function ResponseViewer({ execution, requestSnapshot, live }: ResponseVie
                     <h3 className="exchange-data-title border-b border-border pb-2 text-xs font-medium text-muted-foreground">Request Body{requestSnapshot.bodyFormat === 'multipart' ? ' · Multipart Form' : ''}</h3>
                     <pre className="response-code"><code>{requestSnapshot.body}</code></pre>
                   </section>}
-                  <p className="request-snapshot-notice">{live ? '요청을 준비할 때의 값입니다. 비밀값은 가립니다.' : '샘플 실행을 준비한 값입니다.'}</p>
+                  <p className="request-snapshot-notice">{live
+                    ? `${requestSnapshot.sentBodyBytes === undefined ? '' : `전송한 본문 ${requestSnapshot.sentBodyBytes} B. `}비밀값은 가리고 첨부 파일은 메타데이터만 표시합니다.`
+                    : '샘플 실행을 준비한 값입니다.'}</p>
                 </div>
               ) : (
                 <Empty className="request-snapshot-empty p-3">

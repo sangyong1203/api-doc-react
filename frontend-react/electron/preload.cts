@@ -92,13 +92,16 @@ const personalBridge: DesktopBridge['personal'] = {
 }
 const httpBridge: DesktopBridge['http'] = {
   execute: request => workspaceCall('http:execute', request, value => plain(value)
-    && keys(value, ['status', 'statusText', 'headers', 'body', 'durationMs', 'sizeBytes'])
+    && keys(value, ['status', 'statusText', 'headers', 'body', 'durationMs', 'sizeBytes', 'sent'])
     && typeof value.status === 'number' && Number.isInteger(value.status) && value.status >= 100 && value.status <= 999
     && typeof value.statusText === 'string' && value.statusText.length <= 16384
     && typeof value.headers === 'string' && value.headers.length <= 32768
     && typeof value.body === 'string' && value.body.length <= 4 * 1024 * 1024
     && typeof value.sizeBytes === 'number' && Number.isInteger(value.sizeBytes) && value.sizeBytes >= 0 && value.sizeBytes <= 4 * 1024 * 1024
-    && typeof value.durationMs === 'number' && Number.isInteger(value.durationMs) && value.durationMs >= 0),
+    && typeof value.durationMs === 'number' && Number.isInteger(value.durationMs) && value.durationMs >= 0
+    && plain(value.sent) && keys(value.sent, ['bodyBytes', 'generatedContentType'])
+    && typeof value.sent.bodyBytes === 'number' && Number.isInteger(value.sent.bodyBytes) && value.sent.bodyBytes >= 0 && value.sent.bodyBytes <= 8 * 1024 * 1024
+    && (value.sent.generatedContentType === null || typeof value.sent.generatedContentType === 'string' && value.sent.generatedContentType.length <= 256)),
 }
 const bridge: DesktopBridge = {
   workspace: Object.freeze(workspaceBridge),

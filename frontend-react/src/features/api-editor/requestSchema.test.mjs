@@ -136,7 +136,7 @@ test('Multipart Form은 텍스트·파일·중복 키를 보존하고 비활성 
   assert.equal(form.get('file').name, 'sample.txt')
   assert.equal(await form.get('file').text(), 'sample')
   const preview = JSON.parse(describeMultipart(request))
-  assert.deepEqual(preview[2].file, { name: 'sample.txt', size: 6, contentType: 'text/plain' })
+  assert.deepEqual(preview[2].file, { name: 'sample.txt', size: 6 })
   assert.equal(JSON.stringify(preview).includes('sample"'), false)
 })
 

@@ -13,7 +13,7 @@ import { Tabs, TabsContent } from '@/components/ui/tabs'
 import { CollectionSidebar } from '@/features/collections/components/CollectionSidebar'
 import { CollectionEditDialog } from '@/features/collections/components/CollectionEditDialog'
 import type { CollectionDeleteTarget, CollectionDialogTarget, CollectionFormValues } from '@/features/collections/types'
-import { importBody, validateRequest, withDefaultBodyView } from '@/features/api-editor/requestSchema'
+import { createMultipartParts, importBody, validateRequest, withDefaultBodyView } from '@/features/api-editor/requestSchema'
 import { prepareRequest } from '@/features/api-editor/requestVariables'
 import { RequestEditor } from '@/features/api-editor/components/RequestEditor'
 import { RequestToolbar } from '@/features/api-editor/components/RequestToolbar'
@@ -667,17 +667,11 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
     if (!activeTab || httpRunning.current || timers.current.has(activeTab.request.id)) {
       return
     }
-    const input = activeTab.request
     if (loaded && (saveBusy.current || treeSave.current || folderSave.current)) { return }
-    if (loaded && input.bodyFormat === 'multipart' && input.method !== 'GET' && input.method !== 'HEAD') {
-      setRequestError({ id: input.id, message: 'Multipart 전송은 요청 직렬화·파일 전송 단계에서 지원합니다.' })
-      return
-    }
     const prepared = prepareRequest(activeTab.request, activeEnvironment?.variables, lookupSecret)
     if (!prepared.request) { setRequestError({ id: activeTab.request.id, message: prepared.error }); return }
     const { request, preview } = prepared
     const format = request.bodyFormat ?? 'none'
-    if (loaded && format === 'multipart') { return }
     setRequestError(null)
     // 실행 이후 편집과 독립적으로 당시 본문·파라미터·헤더를 유지합니다.
     const requestSnapshot = {
@@ -690,16 +684,30 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
       headers: copyActiveFields(preview.headers),
     }
     updateTab(request.id, (tab) => ({ ...tab, execution: { status: 'running' }, requestSnapshot }))
-    if (loaded && format !== 'multipart') {
+    if (loaded) {
       httpRunning.current = true
       try {
+        let body: import('@/types/desktopData').HttpRequestBody
+        try {
+          body = format === 'multipart' ? { format, parts: await createMultipartParts(request) } : { format, text: prepared.body }
+        } catch (error) {
+          updateTab(request.id, tab => ({ ...tab, execution: { status: 'error', message: error instanceof Error ? error.message : '요청 본문을 준비할 수 없습니다.' } }))
+          return
+        }
         const result = await window.apidocDesktop?.http.execute({ requestId: crypto.randomUUID(), payload: {
           handle: loaded.connection.handle, apiId: request.id, method: request.method, url: prepared.url,
-          headers: copyActiveFields(request.headers), body: { format, text: prepared.body },
+          headers: copyActiveFields(request.headers), body,
         } })
-        updateTab(request.id, tab => ({ ...tab, execution: result?.ok
-          ? { status: 'complete', response: result.data }
-          : { status: 'error', message: result?.error.message ?? '앱 내부 HTTP 실행에 연결할 수 없습니다.' } }))
+        updateTab(request.id, tab => {
+          if (!result?.ok) {
+            return { ...tab, execution: { status: 'error', message: result?.error.message ?? '앱 내부 HTTP 실행에 연결할 수 없습니다.' } }
+          }
+          const { sent } = result.data
+          const headers = sent.generatedContentType
+            ? [...requestSnapshot.headers.filter(header => header.name.toLowerCase() !== 'content-type'), { name: 'Content-Type', value: sent.generatedContentType }]
+            : requestSnapshot.headers
+          return { ...tab, execution: { status: 'complete', response: result.data }, requestSnapshot: { ...requestSnapshot, headers, sentBodyBytes: sent.bodyBytes } }
+        })
       } catch {
         updateTab(request.id, tab => ({ ...tab, execution: { status: 'error', message: 'HTTP 실행 결과를 확인할 수 없습니다.' } }))
       } finally { httpRunning.current = false }

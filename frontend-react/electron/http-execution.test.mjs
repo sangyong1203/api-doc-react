@@ -43,3 +43,50 @@ test('로컬 서버에서 일곱 메서드, UTF-8 본문, 오류 응답, 리다�
   await assert.rejects(executeHttp({ ...input, headers: [{ name: 'Content-Length', value: '2' }] }), { code: 'INVALID_REQUEST' })
   assert.equal(requests.length, 8)
 })
+
+test('요청 형식별 실제 바이트, Multipart 경계값·중복 키·파일명을 확인한다', async t => {
+  const received = []
+  const server = createServer(async (request, response) => {
+    const chunks = []
+    for await (const bytes of request) { chunks.push(bytes) }
+    received.push({ bytes: Buffer.concat(chunks), contentType: request.headers['content-type'], url: request.url,
+      contentLength: request.headers['content-length'] })
+    response.writeHead(204).end()
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const input = { method: 'POST', url: `http://127.0.0.1:${server.address().port}/items?tag=%ED%95%9C&tag=%2B`, headers: [] }
+  for (const [format, text, contentType] of [
+    ['json', '{"names":["한 글","+"]}', 'application/json'],
+    ['text', ' 첫 줄\n두 번째 줄  ', 'text/plain; charset=utf-8'],
+    ['urlencoded', 'tag=%ED%95%9C+%EA%B8%80&tag=%2B', 'application/x-www-form-urlencoded'],
+  ]) {
+    const result = await executeHttp({ ...input, body: { format, text } })
+    const request = received.at(-1)
+    assert.deepEqual(request.bytes, Buffer.from(text))
+    assert.equal(request.contentType, contentType)
+    assert.equal(request.url, '/items?tag=%ED%95%9C&tag=%2B')
+    assert.deepEqual(result.sent, { bodyBytes: request.bytes.length, generatedContentType: contentType })
+  }
+  const body = { format: 'multipart', parts: [
+    { kind: 'text', name: 'tag', value: '첫 번째' },
+    { kind: 'file', name: 'tag', filename: '한글.bin', contentType: 'application/octet-stream', bytes: Uint8Array.of(0, 255, 13, 10, 128) },
+    { kind: 'text', name: 'tag', value: '+&' },
+  ] }
+  const result = await executeHttp({ ...input, headers: [{ name: 'content-type', value: 'multipart/form-data; boundary=not-used' }], body })
+  const request = received.at(-1)
+  assert.match(request.contentType, /^multipart\/form-data; boundary=/)
+  assert.ok(!request.contentType.includes('not-used'))
+  assert.equal(Number(request.contentLength), request.bytes.length)
+  assert.deepEqual(result.sent, { bodyBytes: request.bytes.length, generatedContentType: request.contentType })
+  const parsed = [...(await new Response(request.bytes, { headers: { 'content-type': request.contentType } }).formData()).entries()]
+  assert.deepEqual(parsed.map(([key]) => key), ['tag', 'tag', 'tag'])
+  assert.equal(parsed[0][1], '첫 번째')
+  assert.equal(parsed[1][1].name, '한글.bin')
+  assert.deepEqual(new Uint8Array(await parsed[1][1].arrayBuffer()), body.parts[1].bytes)
+  assert.equal(parsed[2][1], '+&')
+  await assert.rejects(executeHttp({ ...input, body: { ...body, parts: [{ ...body.parts[1], filename: '/private/file.bin' }] } }), { code: 'INVALID_REQUEST' })
+  await assert.rejects(executeHttp({ ...input, body: { ...body, parts: [{ ...body.parts[1], bytes: new Uint8Array(8 * 1024 * 1024) }] } }), { code: 'PAYLOAD_TOO_LARGE' })
+  assert.equal(received.length, 4)
+})

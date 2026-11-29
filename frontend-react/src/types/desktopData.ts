@@ -23,15 +23,22 @@ export type DesktopError = {
 }
 
 export type DesktopRequest<T> = { requestId: EntityId; payload: T }
+export type HttpMultipartPart =
+  | { kind: 'text'; name: string; value: string }
+  | { kind: 'file'; name: string; filename: string; contentType: string; bytes: Uint8Array }
+export type HttpRequestBody =
+  | { format: 'none' | 'json' | 'text' | 'urlencoded'; text: string }
+  | { format: 'multipart'; parts: HttpMultipartPart[] }
 export type ExecuteHttp = {
   handle: WorkspaceHandle
   apiId: EntityId
   method: import('../features/workspace/types.js').HttpMethod
   url: string
   headers: Array<{ name: string; value: string }>
-  body: { format: Exclude<import('../features/workspace/types.js').RequestBodyFormat, 'multipart'>; text: string }
+  body: HttpRequestBody
 }
-export type HttpResponse = { status: number; statusText: string; headers: string; body: string; durationMs: number; sizeBytes: number }
+export type HttpResponse = { status: number; statusText: string; headers: string; body: string; durationMs: number; sizeBytes: number;
+  sent: { bodyBytes: number; generatedContentType: string | null } }
 export type DesktopResult<T> =
   | { requestId: EntityId; ok: true; data: T }
   | { requestId: EntityId; ok: false; error: DesktopError }

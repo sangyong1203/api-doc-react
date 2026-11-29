@@ -82,6 +82,7 @@ export type RequestSnapshot = {
   queryString?: string
   bodyFormat?: RequestBodyFormat
   body: string
+  sentBodyBytes?: number
   pathParams: Array<Pick<RequestField, 'name' | 'value'>>
   queryParams: Array<Pick<RequestField, 'name' | 'value'>>
   headers: Array<Pick<RequestField, 'name' | 'value'>>
