@@ -94,6 +94,7 @@ export type WorkspaceCommit = {
   /** 기존 API 저장에는 필수이며 컬렉션·폴더 트리 저장에서는 생략합니다. */
   selectedPresetId?: EntityId
   apiManagement?: { apiId: EntityId; sourceId?: EntityId }
+  environmentManagement?: true
   changes: Array<PutDocument | DeleteDocument>
 }
 
@@ -146,6 +147,7 @@ export type DesktopDataApi = {
     release: (request: DesktopRequest<{ handle: WorkspaceHandle }>) => Promise<DesktopResult<null>>
   }
   personal: {
+    environmentSelection: (request: DesktopRequest<{ handle: WorkspaceHandle; selectedId?: EntityId | null }>) => Promise<DesktopResult<{ selectedId?: EntityId | null }>>
     preferences: (request: DesktopRequest<{ scope: PersonalScope }>) => Promise<DesktopResult<PersonalRecord | null>>
     savePreferences: (request: DesktopRequest<{ scope: PersonalScope; expectedRevision: number | null; json: string }>) => Promise<DesktopResult<PersonalRecord>>
     drafts: (request: DesktopRequest<{ handle: WorkspaceHandle; apiId: EntityId }>) => Promise<DesktopResult<DraftSummary[]>>

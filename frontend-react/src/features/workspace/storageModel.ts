@@ -64,7 +64,7 @@ export function decodeFolderWorkspace(connection: WorkspaceConnection, snapshot:
   const environments = manifest.environmentIds.map(id => {
     const env = envs.get(id)!
     return { ...env, variables: env.variables.map(variable => { if (variable.secretRef) { hasSecretRefs = true }
-      return { id: variable.id, name: variable.name, enabled: variable.enabled, value: variable.value ?? '' } }) }
+      return { id: variable.id, name: variable.name, enabled: variable.enabled, value: variable.value ?? '', ...(variable.secretRef ? { secret: true as const } : {}) } }) }
   })
   return { workspace: { id: `${connection.localFolderId}:${connection.workspaceId}`, name: connection.name }, connection, snapshot, collections, folders, requests, presetsByApi, defaultPresets, environments, hasSecretRefs }
 }

@@ -20,10 +20,10 @@ function fixture(invoke, timers = {}) {
 }
 const request = () => ({ requestId: randomUUID(), payload: { source: 'dialog' } })
 
-test('Preload는 구현된 작업 폴더 및 읽기 전용 이력 메서드만 노출한다', async () => {
+test('Preload는 구현된 작업 폴더와 개인 이력·환경 선택 메서드만 노출한다', async () => {
   const { bridge, realm, calls } = fixture((_channel, request) => ({ requestId: request.requestId, ok: true, data: { status: 'cancelled' } }))
   assert.deepEqual(Object.keys(bridge.workspace).sort(), ['commit', 'commitStatus', 'create', 'open', 'release', 'snapshot'])
-  assert.deepEqual(Object.keys(bridge.personal).sort(), ['history', 'historyEntry'])
+  assert.deepEqual(Object.keys(bridge.personal).sort(), ['environmentSelection', 'history', 'historyEntry'])
   const result = await bridge.workspace.open(realm(request()))
   assert.equal(result.ok, true); assert.equal(result.data.status, 'cancelled')
   assert.deepEqual(calls, ['workspace:open'])

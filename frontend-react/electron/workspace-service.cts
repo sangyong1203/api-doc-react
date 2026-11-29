@@ -160,6 +160,33 @@ export class WorkspaceService {
     this.connection(owner, data.handle)
     return result
   }
+  async environmentSelection(owner: WorkspaceOwner, input: unknown): Promise<{ selectedId?: string | null }> {
+    const data = object(input, ['handle', 'selectedId'], ['handle'])
+    const connection = this.connection(owner, data.handle).connection
+    const scope = { kind: 'workspace' as const, localFolderId: connection.localFolderId, workspaceId: connection.workspaceId }
+    if (Object.hasOwn(data, 'selectedId')) {
+      const selectedId = data.selectedId
+      if (selectedId !== null) {
+        uuid(selectedId)
+        const snapshot = await this.snapshot(owner, { handle: data.handle })
+        if (!snapshot.environments.some(item => item.id === selectedId)) { throw new WorkspaceError('INVALID_REQUEST') }
+      }
+      const task = (async () => {
+        const previous = await this.database.personal.preferences({ scope })
+        this.connection(owner, data.handle)
+        const settings = previous ? JSON.parse(previous.json) : { payloadVersion: 1 }
+        await this.database.personal.savePreferences({ scope, expectedRevision: previous?.revision ?? null,
+          json: JSON.stringify({ ...settings, selectedEnvironmentId: selectedId }) })
+        return { selectedId }
+      })()
+      this.writes.add(task)
+      try { return await task } finally { this.writes.delete(task) }
+    }
+    const previous = await this.database.personal.preferences({ scope })
+    this.connection(owner, data.handle)
+    const selectedId = previous ? JSON.parse(previous.json).selectedEnvironmentId : undefined
+    return selectedId === undefined ? {} : { selectedId }
+  }
   /** 종료 승인이 난 뒤 새 IPC를 막고, 파일 쓰기와 뒤따르는 개인 이력 처리가 끝날 때까지 기다립니다. */
   async drain(): Promise<void> { await Promise.allSettled([...this.writes]) }
   commit(owner: WorkspaceOwner, input: unknown): Promise<CommittedWorkspace> {
@@ -169,7 +196,7 @@ export class WorkspaceService {
     return task
   }
   private async save(owner: WorkspaceOwner, input: unknown): Promise<CommittedWorkspace> {
-    const data = object(input, ['handle', 'operationId', 'expectedRevision', 'selectedPresetId', 'apiManagement', 'changes'], ['handle', 'operationId', 'expectedRevision', 'changes'])
+    const data = object(input, ['handle', 'operationId', 'expectedRevision', 'selectedPresetId', 'apiManagement', 'environmentManagement', 'changes'], ['handle', 'operationId', 'expectedRevision', 'changes'])
     if (data.selectedPresetId !== undefined) { return this.saveApi(owner, input) }
     const item = this.connection(owner, data.handle)
     uuid(data.operationId)
@@ -182,28 +209,31 @@ export class WorkspaceService {
     if (Buffer.byteLength(manifest.json) > 8 * 1024 * 1024) { throw new WorkspaceError('PAYLOAD_TOO_LARGE') }
     const changes: WorkspaceCommit['changes'] = [{ action: 'put', kind: 'workspace', id: item.connection.workspaceId, expectedHash: manifest.expectedHash, json: manifest.json }]
     const management = data.apiManagement === undefined ? null : object(data.apiManagement, ['apiId', 'sourceId'], ['apiId'])
+    const environmentManagement = data.environmentManagement === true
+    if (data.environmentManagement !== undefined && (!environmentManagement || management)) { throw new WorkspaceError('INVALID_REQUEST') }
     if (management) {
       uuid(management.apiId)
       if (management.sourceId !== undefined) { uuid(management.sourceId) }
       if (data.changes.length !== 2) { throw new WorkspaceError('INVALID_REQUEST') }
     }
     for (const raw of data.changes.slice(1)) {
-      if (management) {
+      const kind = environmentManagement ? 'environment' : 'api'
+      if (management || environmentManagement) {
         const change = object(raw, ['action', 'kind', 'id', 'expectedHash', 'json'], ['action', 'kind', 'id', 'expectedHash'])
-        if (change.kind !== 'api' || change.id !== management.apiId) { throw new WorkspaceError('INVALID_REQUEST') }
+        if (change.kind !== kind || (management && change.id !== management.apiId)) { throw new WorkspaceError('INVALID_REQUEST') }
         uuid(change.id)
         if (change.action === 'put') {
           text(change.json)
           if (change.expectedHash !== null && !isHash(change.expectedHash)) { throw new WorkspaceError('INVALID_REQUEST') }
           if (Buffer.byteLength(change.json) > 8 * 1024 * 1024) { throw new WorkspaceError('PAYLOAD_TOO_LARGE') }
-          changes.push({ action: 'put', kind: 'api', id: change.id, expectedHash: change.expectedHash, json: change.json })
+          changes.push({ action: 'put', kind, id: change.id, expectedHash: change.expectedHash, json: change.json })
           continue
         }
       }
       const change = object(raw, ['action', 'kind', 'id', 'expectedHash'])
       uuid(change.id)
-      if (change.action !== 'delete' || change.kind !== 'api' || !isHash(change.expectedHash)) { throw new WorkspaceError('INVALID_REQUEST') }
-      changes.push({ action: 'delete', kind: 'api', id: change.id, expectedHash: change.expectedHash })
+      if (change.action !== 'delete' || change.kind !== kind || !isHash(change.expectedHash)) { throw new WorkspaceError('INVALID_REQUEST') }
+      changes.push({ action: 'delete', kind, id: change.id, expectedHash: change.expectedHash })
     }
     const scope = { root: item.root, ...item.connection }
     const request = { operationId: data.operationId, expectedRevision: data.expectedRevision, changes }
@@ -219,8 +249,22 @@ export class WorkspaceService {
     try {
       candidate = object(JSON.parse(manifest.json), ['formatVersion', 'id', 'name', 'environmentIds', 'collections'])
     } catch { throw new WorkspaceError('DOCUMENT_INVALID') }
-    if (candidate.name !== original.name || JSON.stringify(candidate.environmentIds) !== JSON.stringify(original.environmentIds)) {
+    if (candidate.name !== original.name || (!environmentManagement && stableJson(candidate.environmentIds) !== stableJson(original.environmentIds))) {
       throw new WorkspaceError('INVALID_REQUEST')
+    }
+    if (environmentManagement) {
+      if (stableJson(candidate.collections) !== stableJson(original.collections)) { throw new WorkspaceError('INVALID_REQUEST') }
+      for (const change of changes.slice(1)) {
+        if (change.action !== 'put') { continue }
+        try {
+          const existing = snapshot.environments.find(item => item.id === change.id)
+          const refs = new Map<string, string>((existing ? JSON.parse(existing.json).variables : []).map((item: { id: string; secretRef?: string }) => [item.id, item.secretRef]))
+          for (const variable of JSON.parse(change.json).variables) {
+            if (variable.secretRef !== refs.get(variable.id)) { throw new WorkspaceError('INVALID_REQUEST') }
+          }
+        } catch { throw new WorkspaceError('INVALID_REQUEST', '비밀 참조 또는 환경 변수 형식을 확인해 주세요.') }
+      }
+      return { ...await this.writer.commit(scope, request), history: 'not-required' }
     }
     let next: ReturnType<typeof treeReferences>
     try { next = treeReferences(candidate.collections as CollectionTree) }

@@ -22,6 +22,7 @@ import { ResponseViewer } from '@/features/request-runner/components/ResponseVie
 import { WorkspaceTabs } from '@/features/workspace/components/WorkspaceTabs'
 import { WorkspacePicker } from '@/features/workspace/components/WorkspacePicker'
 import { EnvironmentPicker } from '@/features/environments/components/EnvironmentPicker'
+import type { Environment } from '@/features/environments/types'
 import { createSampleResponse, SAMPLE_COLLECTIONS, SAMPLE_FOLDERS, SAMPLE_REQUESTS } from '@/features/workspace/fixtures/sampleWorkspace'
 import type { RequestField, SampleRequest, Workspace, WorkspaceTab } from '@/features/workspace/types'
 import '@/styles/workspace.css'
@@ -315,18 +316,23 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
     }
   }
 
-  async function persistTree(edit?: (items: TreeCollection[]) => void, apiManagement?: WorkspaceCommit['apiManagement'], apiPut?: PutDocument): Promise<string | null> {
+  async function persistTree(edit?: (items: TreeCollection[]) => void, apiManagement?: WorkspaceCommit['apiManagement'], apiPut?: PutDocument,
+    environmentEdit?: { ids: string[]; changes: WorkspaceCommit['changes'] }): Promise<string | null> {
     const desktop = window.apidocDesktop?.workspace, snapshot = snapshotRef.current
     if (!loaded || !desktop || !snapshot || saveBusy.current || folderSave.current) { return '먼저 진행 중인 저장 작업을 확인해 주세요.' }
-    if (edit && treeSave.current) { return '먼저 관리 변경의 저장 결과를 확인해 주세요.' }
-    if (edit) {
-      const manifest = JSON.parse(snapshot.workspace.json) as { collections: TreeCollection[] }
-      edit(manifest.collections)
+    const submitting = Boolean(edit || environmentEdit)
+    if (submitting && treeSave.current) { return '먼저 관리 변경의 저장 결과를 확인해 주세요.' }
+    if (submitting) {
+      const manifest = JSON.parse(snapshot.workspace.json) as { collections: TreeCollection[]; environmentIds: string[] }
+      edit?.(manifest.collections)
+      if (environmentEdit) { manifest.environmentIds = environmentEdit.ids }
       const apiIds = new Set(manifest.collections.flatMap(item => [...item.apiIds, ...item.folders.flatMap(folder => folder.apiIds)]))
       treeSave.current = { handle: loaded.connection.handle, operationId: crypto.randomUUID(), expectedRevision: snapshot.revision,
         ...(apiManagement ? { apiManagement } : {}),
+        ...(environmentEdit ? { environmentManagement: true as const } : {}),
         changes: [{ action: 'put', kind: 'workspace', id: snapshot.workspace.id, expectedHash: snapshot.workspace.hash, json: JSON.stringify(manifest) },
           ...(apiPut ? [apiPut] : []),
+          ...(environmentEdit?.changes ?? []),
           ...snapshot.apis.filter(item => !apiIds.has(item.id)).map(item => ({ action: 'delete' as const, kind: 'api' as const, id: item.id, expectedHash: item.hash }))] }
     }
     const payload = treeSave.current
@@ -339,7 +345,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
     }
     try {
       let result: CommittedWorkspace
-      if (edit) {
+      if (submitting) {
         const response = await desktop.commit({ requestId: crypto.randomUUID(), payload })
         if (!response.ok) {
           if (['IPC_TIMEOUT', 'IPC_UNAVAILABLE', 'WORKSPACE_RECOVERY_REQUIRED'].includes(response.error.code)) { setTreePending(true) }
@@ -365,7 +371,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
       const created = payload.changes.find(change => change.kind === 'api' && change.action === 'put' && change.expectedHash === null)
       const newRequest = created && locations.get(created.id)
       snapshotRef.current = response.data
-      onSnapshot(response.data)
+      onSnapshot(response.data, payload.environmentManagement ? next : undefined)
       setCollections(next.collections)
       setFolders(next.folders)
       setRequests(next.requests)
@@ -397,6 +403,39 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
       saveBusy.current = false
       setSaving(false)
     }
+  }
+
+  function saveEnvironments(environments: Environment[]): Promise<string | null> {
+    if (treeSave.current?.environmentManagement && treePending) { return persistTree() }
+    const snapshot = snapshotRef.current
+    if (!snapshot) { return Promise.resolve('작업 폴더를 열어 주세요.') }
+    const current = new Map(snapshot.environments.map(item => [item.id, item]))
+    const ids = environments.map(environment => environment.id)
+    const changes: WorkspaceCommit['changes'] = []
+    for (const environment of environments) {
+      const document = current.get(environment.id)
+      const original = document ? JSON.parse(document.json) as { name: string; variables: Array<{ id: string; name: string; enabled: boolean; value?: string; secretRef?: string }> } : undefined
+      const secrets = new Map(original?.variables.map(variable => [variable.id, variable.secretRef]))
+      const variables = environment.variables.map(({ id, name, enabled, value }) => {
+        const secretRef = secrets.get(id)
+        return { id, name, enabled, ...(secretRef ? { secretRef } : { value }) }
+      })
+      const json = JSON.stringify({ formatVersion: 1, id: environment.id, name: environment.name, variables })
+      const unchanged = original?.name === environment.name && original.variables.length === variables.length
+        && variables.every((variable, index) => {
+          const previous = original.variables[index]
+          return previous.id === variable.id && previous.name === variable.name && previous.enabled === variable.enabled
+            && ('secretRef' in variable ? previous.secretRef === variable.secretRef : previous.value === variable.value)
+        })
+      if (!unchanged) {
+        changes.push({ action: 'put', kind: 'environment', id: environment.id, expectedHash: document?.hash ?? null, json })
+      }
+      current.delete(environment.id)
+    }
+    for (const document of current.values()) {
+      changes.push({ action: 'delete', kind: 'environment', id: document.id, expectedHash: document.hash })
+    }
+    return persistTree(undefined, undefined, undefined, { ids, changes })
   }
 
   function submitEntity(values: CollectionFormValues): string | null | Promise<string | null> {
@@ -785,7 +824,8 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
         <Separator orientation="vertical" className="header-divider" />
         <WorkspacePicker workspace={workspace} workspaces={workspaces} onSelect={onSelect} onCreate={onCreate} onOpen={onOpen} native={native} busy={busy} />
         <Badge className="workspace-storage-badge" variant="secondary">{loaded ? '폴더 연결' : '샘플 · 메모리'}</Badge>
-        <EnvironmentPicker initialEnvironments={loaded?.environments} readOnly={Boolean(loaded)} />
+        <EnvironmentPicker initialEnvironments={loaded?.environments} handle={loaded?.connection.handle}
+          onSave={loaded ? saveEnvironments : undefined} busy={busy || saving || applyingFiles || treePending || Boolean(pendingSaveId)} pending={treePending} />
       </header>
       <Separator />
       {folderError && <p className="workspace-folder-error px-4 py-2 text-sm text-error" role="alert">{folderError}</p>}

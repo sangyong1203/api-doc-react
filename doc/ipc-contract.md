@@ -7,7 +7,7 @@
 ## 1. 계약과 실제 노출의 구분
 
 - 현재 `window.apidocDesktop`에는 내장 버전·종료 상태 조회/응답과 `workspace.open/create/snapshot/release/commit/commitStatus`를 제공한다. 기존 종료 확인 동작은 유지한다.
-- 파일·개인 저장소의 전체 명세는 `frontend-react/src/types/desktopData.ts`의 `DesktopDataApi`로 정의한다. `DesktopBridge`에는 작업 폴더 메서드와 개인 저장 이력의 읽기 메서드를 연결한다. 저장 범위는 API 편집과 컬렉션·폴더·API 관리다.
+- 파일·개인 저장소의 전체 명세는 `frontend-react/src/types/desktopData.ts`의 `DesktopDataApi`로 정의한다. `DesktopBridge`에는 작업 폴더 메서드, 개인 저장 이력 읽기, 환경 선택을 연결한다. 파일 저장 범위는 API 편집과 컬렉션·폴더·API·공유 환경 관리다.
 - 아래 메서드는 각 기능의 Main 처리·입력/결과 검증·실패 경로를 구현한 뒤에만 Preload에 추가한다. 미구현 기능이 성공한 것처럼 반환하는 임시 API는 제공하지 않는다.
 - Preload는 고정 채널에 연결한 작업별 함수만 노출한다. Renderer에는 `invoke(channel, ...)`, `ipcRenderer`, 이벤트 객체, SQL·DB 경로·임의 파일 읽기/쓰기 기능을 제공하지 않는다.
 - 실제 API 요청 실행의 주소·파일 업로드·취소·응답 전송 계약은 05 단계에서 별도 정의한다. 작업 폴더 핸들은 임의 네트워크/업로드 파일 접근 권한으로 사용하지 않는다.
@@ -38,7 +38,7 @@ type DesktopResult<T> =
 | `workspace.open` / `workspace:open` | `{source:'dialog'}` 또는 `{source:'recent', localFolderId}` | 취소 또는 connection·snapshot |
 | `workspace.create` / `workspace:create` | `{name}`. 실제 경로는 네이티브 폴더 선택창으로 선택 | 취소 또는 connection·snapshot |
 | `workspace.snapshot` / `workspace:snapshot` | `{handle}` | 검증된 manifest·API·환경 원문과 파일별 hash·전체 revision |
-| `workspace.commit` / `workspace:commit` | `{handle, operationId, expectedRevision, selectedPresetId?, apiManagement?, changes}` | 작업 ID·새 revision·변경 파일 hash·개인 이력 기록 결과 |
+| `workspace.commit` / `workspace:commit` | `{handle, operationId, expectedRevision, selectedPresetId?, apiManagement?, environmentManagement?, changes}` | 작업 ID·새 revision·변경 파일 hash·개인 이력 기록 결과 |
 | `workspace.commitStatus` / `workspace:commit-status` | `{handle, operationId}` | pending / committed / failed / unknown |
 | `workspace.changes` / `workspace:changes` | `{handle, afterRevision}` | `{changed, revision}`. 변경 시 snapshot 재조회 |
 | `workspace.release` / `workspace:release` | `{handle}` | null. 핸들만 해제하며 파일·초안·이력은 삭제하지 않음 |
@@ -67,6 +67,7 @@ type DesktopResult<T> =
 - 기존 API 저장은 API 한 개의 put과 `selectedPresetId`를 받는다. 선택 세트의 소유 관계를 검사하고 API 이름·위치·기본 세트·세트 목록을 유지한다. 다른 세트의 값은 삭제된 필드 ID 정리 외에는 수정하지 못한다.
 - 컬렉션·폴더 트리 저장은 `selectedPresetId` 없이 manifest put을 먼저 받고, 삭제된 상위 항목에 포함된 API만 delete로 함께 받는다. 작업 공간 이름과 환경 목록은 보존하고, 남은 API의 직속 부모는 유지한다. 폴더 이동 시 폴더에 속한 API도 함께 이동한다. 트리 변경은 개인 저장 이력을 기록하지 않는다.
 - 개별 API 관리는 `apiManagement: { apiId, sourceId? }`와 manifest put 및 대상 API 한 개의 put/delete를 받는다. 기존 API의 기본 정보·위치만 변경할 수 있다. 생성 시 빈 명세와 기본 입력 세트를 검증하고, 복제 시 같은 snapshot의 원본 API와 데이터가 일치하는지 확인한다. 변경 대상 이외의 트리와 파일은 유지한다. 기존 API 편집의 `selectedPresetId`와 함께 사용할 수 없다.
+- 공유 환경 관리는 `environmentManagement: true`와 manifest put 및 환경 문서 put/delete를 받는다. manifest의 환경 ID 목록만 변경할 수 있다. 기존 변수의 비밀 참조를 실제값으로 바꾸거나 새 참조를 등록할 수 없다.
 - Renderer는 공통 명세·선택 세트 값을 허용 필드로 새로 구성한다. Main이 최종 공유 문서 묶음·모든 세트 값·원본 비밀 참조를 재검증한다. 일반 입력은 공유 값이며 기존 `secretRef` 필드의 실제값 입력을 저장하지 않는다. File·selectionId·로컬 경로·JSON 원문 보기 상태는 저장 DTO에 포함하지 않는다. 비밀 참조 생성/실제값 관리 UI는 후속 범위다.
 - 저장 버튼은 요청 중 중복 저장을 막고, 성공 시 실제 제출한 복사본까지만 저장 기준을 갱신한다. 추가 편집·실패·충돌은 현재 입력을 유지한다. 저장 timeout은 30초이며 결과 불명확 시 같은 버튼은 `commitStatus`만 조회한다. 쓰기를 자동 재전송하지 않는다.
 
@@ -94,8 +95,9 @@ SQLite 연결·경로·SQL은 Main/DB Worker 내부에 둔다. Renderer는 작�
 | `personal.removeDraft` / `personal:remove-draft` | 초안 키·기대 revision | null |
 | `personal.history` / `personal:history` | handle·API ID·이전 페이지 마지막 ID 또는 null·개수 | 저장 이력 요약 목록과 다음 조회 ID |
 | `personal.historyEntry` / `personal:history-entry` | handle·API ID·이력 ID | 이력 요약과 복원용 JSON |
+| `personal.environmentSelection` / `personal:environment-selection` | handle·선택 환경 ID(선택 사항, null 허용) | 개인 설정에 기록된 선택 환경 ID 또는 미설정 |
 
-Preload에 연결한 개인 저장소 API는 `history`와 `historyEntry`다. Main은 호출 화면과 작업 폴더 핸들, 현재 파일의 API 존재 여부를 검증하고 DB 조회 범위를 현재 폴더·작업 공간·API로 한정한다.
+이력 조회는 현재 파일의 API 존재 여부를 검증하고 DB 조회 범위를 현재 폴더·작업 공간·API로 한정한다. 환경 선택은 ID가 생략되면 읽기, ID 또는 null을 보내면 갱신이다. Main은 새 환경 ID가 현재 작업 폴더에 속하는지 확인하고 개인 설정의 선택 ID만 갱신한다.
 
 - 개인 설정은 앱 전역과 작업 공간별 scope를 구분한다. Main이 핸들로 localFolderId·workspaceId를 결정하며 Renderer가 임의 DB 키를 지정하지 않는다.
 - API 명세·문서 초안과 세트 값 초안은 `DraftTarget`으로 구분한다. 편집 세션별로 격리하고 서로의 초안을 자동으로 덮어쓰지 않는다. 재실행 시 drafts로 이전 편집 세션의 복구 후보를 조회한 뒤 필요한 초안을 읽는다. 요약 목록에는 실제 입력값을 포함하지 않는다.

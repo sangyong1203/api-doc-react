@@ -235,6 +235,33 @@ test('컬렉션과 폴더의 추가·수정·순서·이동 및 하위 API 삭�
   assert.ok(JSON.parse(deleted.workspace.json).collections.every(item => item.id !== source.id))
 })
 
+test('환경 선택은 개인 설정에만 저장하며 환경의 선언된 비밀 참조를 리터럴로 바꾸지 못한다', async t => {
+  const f = await saveFixture(t)
+  const { handle, localFolderId, workspaceId } = f.opened.connection
+  const snapshot = f.opened.snapshot
+  const environment = snapshot.environments[0]
+  assert.deepEqual(await f.service.environmentSelection(f.owner, { handle }), {})
+  await f.database.personal.savePreferences({ scope: { kind: 'workspace', localFolderId, workspaceId }, expectedRevision: null, json: JSON.stringify({ payloadVersion: 1, openTabs: [] }) })
+  await assert.rejects(f.service.environmentSelection(f.owner, { handle, selectedId: randomUUID() }), code('INVALID_REQUEST'))
+  await assert.rejects(f.service.environmentSelection({ ...f.owner, frame: {} }, { handle }), code('WORKSPACE_NOT_OPEN'))
+  assert.deepEqual(await f.service.environmentSelection(f.owner, { handle, selectedId: environment.id }), { selectedId: environment.id })
+  assert.equal((await f.service.snapshot(f.owner, { handle })).revision, snapshot.revision)
+  const preference = await f.database.personal.preferences({ scope: { kind: 'workspace', localFolderId, workspaceId } })
+  assert.deepEqual(JSON.parse(preference.json), { payloadVersion: 1, openTabs: [], selectedEnvironmentId: environment.id })
+  const candidate = JSON.parse(environment.json)
+  const secret = candidate.variables.find(item => item.secretRef)
+  delete secret.secretRef
+  secret.value = 'must-not-be-written'
+  await assert.rejects(f.service.commit(f.owner, {
+    handle, operationId: randomUUID(), expectedRevision: snapshot.revision, environmentManagement: true,
+    changes: [
+      { action: 'put', kind: 'workspace', id: snapshot.workspace.id, expectedHash: snapshot.workspace.hash, json: snapshot.workspace.json },
+      { action: 'put', kind: 'environment', id: environment.id, expectedHash: environment.hash, json: JSON.stringify(candidate) },
+    ],
+  }), code('INVALID_REQUEST'))
+  assert.equal((await f.service.snapshot(f.owner, { handle })).revision, snapshot.revision)
+})
+
 test('Main 파일 저장·상태 조회·SQLite 이력·재열기에서 현재 API/선택 세트 문맥이 일치한다', async t => {
   const f = await saveFixture(t)
   f.payload.selectedPresetId = f.api.presets.find(preset => preset.id !== f.api.defaultPresetId).id

@@ -13,24 +13,28 @@ import { useAppCloseProtection } from '@/hooks/useAppCloseProtection'
 type EnvironmentSettingsDialogProps = {
   environments: Environment[]
   selectedId: string | null
-  onSave: (environments: Environment[]) => void
+  onSave: (environments: Environment[]) => Promise<string | null>
   onClose: () => void
+  shared?: boolean
+  pending?: boolean
 }
 
 type PendingAction = { kind: 'delete'; id: string } | { kind: 'close' }
 
-export function EnvironmentSettingsDialog({ environments, selectedId, onSave, onClose }: EnvironmentSettingsDialogProps) {
+export function EnvironmentSettingsDialog({ environments, selectedId, onSave, onClose, shared, pending }: EnvironmentSettingsDialogProps) {
   const [drafts, setDrafts] = useState(environments)
   const [editingId, setEditingId] = useState<string | null>(selectedId ?? environments[0]?.id ?? null)
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
   const errorId = useId()
   const active = drafts.find((environment) => environment.id === editingId)
   const dirty = JSON.stringify(drafts) !== JSON.stringify(environments)
-  useAppCloseProtection(dirty)
+  useAppCloseProtection(dirty, saving)
   const deleteTarget = pendingAction?.kind === 'delete' ? drafts.find((environment) => environment.id === pendingAction.id) : undefined
 
   function closeSettings() {
+    if (saving) { return }
     if (dirty) { setPendingAction({ kind: 'close' }) } else { onClose() }
   }
 
@@ -57,7 +61,8 @@ export function EnvironmentSettingsDialog({ environments, selectedId, onSave, on
     setError(null)
   }
 
-  function saveSettings() {
+  async function saveSettings() {
+    if (saving) { return }
     const names = new Set<string>()
     // 전체 초안을 검증해 다른 환경에 남아 있는 오류도 저장 전에 안내합니다.
     for (const environment of drafts) {
@@ -69,7 +74,7 @@ export function EnvironmentSettingsDialog({ environments, selectedId, onSave, on
       const keys = new Set<string>()
       for (const variable of environment.variables) {
         const key = variable.name.trim()
-        if (!key && variable.value.trim()) { message ??= '값이 있는 변수의 키를 입력하세요.' }
+        if (!key && (shared || variable.value.trim())) { message ??= '변수의 키를 입력하세요.' }
         if (key && keys.has(key)) { message ??= `변수 키 '${key}'가 중복됩니다.` }
         if (key) { keys.add(key) }
       }
@@ -79,7 +84,11 @@ export function EnvironmentSettingsDialog({ environments, selectedId, onSave, on
         return
       }
     }
-    onSave(drafts.map((environment) => ({ ...environment, name: environment.name.trim(), variables: environment.variables.map((variable) => ({ ...variable, name: variable.name.trim() })) })))
+    setSaving(true)
+    try {
+      setError(await onSave(drafts.map((environment) => ({ ...environment, name: environment.name.trim(), variables: environment.variables.map((variable) => ({ ...variable, name: variable.name.trim() })) }))))
+    } catch { setError('환경 설정을 저장할 수 없습니다. 현재 편집을 유지했습니다.') }
+    finally { setSaving(false) }
   }
 
   function confirmAction() {
@@ -96,7 +105,8 @@ export function EnvironmentSettingsDialog({ environments, selectedId, onSave, on
     <Dialog open onOpenChange={(open) => { if (!open) { closeSettings() } }}>
       <DialogContent className="environment-settings-dialog flex h-[660px] max-w-3xl flex-col overflow-hidden" aria-describedby={undefined}>
         <DialogTitle>환경 설정</DialogTitle>
-        <div className="environment-settings-layout grid min-h-0 flex-1 gap-6 overflow-y-auto [scrollbar-gutter:stable] sm:grid-cols-[160px_minmax(0,1fr)]">
+        {shared && <p className="environment-share-note text-xs text-muted-foreground">이름과 변수 값은 작업 폴더에 공유됩니다. 비밀번호나 토큰 같은 비밀값을 입력하지 마세요.</p>}
+        <fieldset disabled={saving || pending} className="environment-settings-layout grid min-h-0 min-w-0 flex-1 gap-6 overflow-y-auto [scrollbar-gutter:stable] sm:grid-cols-[160px_minmax(0,1fr)]">
           <aside className="environment-settings-sidebar flex min-h-0 min-w-0 flex-col gap-2" aria-label="편집할 환경">
             <div className="environment-list-heading flex h-6 shrink-0 items-start justify-between gap-2 pr-4">
               <span className="environment-list-title text-sm leading-5 font-medium">환경 목록</span>
@@ -136,7 +146,7 @@ export function EnvironmentSettingsDialog({ environments, selectedId, onSave, on
                         <TableRow key={variable.id}>
                           <TableCell className="px-1"><Checkbox checked={variable.enabled} aria-label={`환경 변수 ${index + 1}행 사용`} onCheckedChange={(checked) => updateVariable(variable.id, { enabled: checked === true })} /></TableCell>
                           <TableCell className="px-1"><Input className="environment-variable-key" placeholder="baseUrl" aria-label={`환경 변수 ${index + 1}행 키`} value={variable.name} onChange={(event) => updateVariable(variable.id, { name: event.target.value })} /></TableCell>
-                          <TableCell className="px-1"><Input className="environment-variable-value" placeholder="값" aria-label={`환경 변수 ${index + 1}행 값`} value={variable.value} onChange={(event) => updateVariable(variable.id, { value: event.target.value })} /></TableCell>
+                          <TableCell className="px-1"><Input className="environment-variable-value" placeholder={variable.secret ? '비밀 참조' : '값'} aria-label={`환경 변수 ${index + 1}행 값`} value={variable.value} disabled={variable.secret} onChange={(event) => updateVariable(variable.id, { value: event.target.value })} /></TableCell>
                           <TableCell className="px-1"><Button className="environment-variable-delete text-muted-foreground/60 hover:text-muted-foreground" variant="ghost" size="icon-xs" aria-label={`환경 변수 ${index + 1}행 삭제`} onClick={() => updateEnvironment({ variables: active.variables.filter((item) => item.id !== variable.id) })}><Trash2 aria-hidden="true" /></Button></TableCell>
                         </TableRow>
                       ))}
@@ -147,12 +157,12 @@ export function EnvironmentSettingsDialog({ environments, selectedId, onSave, on
               </div>
             ) : <p className="environment-settings-empty py-10 text-center text-sm text-muted-foreground">환경을 추가해 시작하세요.</p>}
           </section>
-        </div>
+        </fieldset>
         {error && <p className="environment-settings-error text-sm text-error" role="alert" id={errorId}>{error}</p>}
         <div className="environment-settings-footer flex shrink-0 items-center justify-end gap-2">
           {dirty && <Badge className="mr-auto" variant="secondary">미저장</Badge>}
-          <Button variant="outline" onClick={closeSettings}>취소</Button>
-          <Button disabled={!dirty} onClick={saveSettings}>저장</Button>
+          <Button variant="outline" disabled={saving} onClick={closeSettings}>취소</Button>
+          <Button disabled={(!dirty && !pending) || saving} onClick={() => { void saveSettings() }}>{pending ? '저장 상태 확인' : '저장'}</Button>
         </div>
         <Dialog open={Boolean(pendingAction)} onOpenChange={(open) => { if (!open) { setPendingAction(null) } }}>
           <DialogContent className="environment-confirm-dialog">
