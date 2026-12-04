@@ -50,6 +50,17 @@ async function pressKey(key, code, windowsVirtualKeyCode, modifiers = 0) {
   await renderer.send('Input.dispatchKeyEvent', { type: 'keyDown', ...event, ...(key === 'Enter' ? { text: '\r' } : {}) })
   await renderer.send('Input.dispatchKeyEvent', { type: 'keyUp', ...event })
 }
+async function assertStatusAnnouncement(message) {
+  const { nodes } = await renderer.send('Accessibility.getFullAXTree')
+  const byId = new Map(nodes.map(node => [node.nodeId, node]))
+  function containsMessage(node) {
+    if (!node) { return false }
+    return node.name?.value === message || node.childIds?.some(id => containsMessage(byId.get(id)))
+  }
+  assert.ok(nodes.some(node => !node.ignored && node.role?.value === 'status'
+    && node.properties?.some(property => property.name === 'live' && property.value.value === 'polite')
+    && containsMessage(node)), `접근성 상태 알림: ${message}`)
+}
 async function openFolder(choice) {
   await main.evaluate(`workspaceSmoke.choices.push(${JSON.stringify(choice)});true`)
   await click(`${visible} .workspace-name`)
@@ -772,14 +783,17 @@ try {
     await click(`${visible} .request-send`)
     for (let attempt = 0; attempt < 100 && receivedRequest?.url !== '/cancel-test'; attempt++) { await delay(50) }
     assert.equal(receivedRequest?.url, '/cancel-test')
+    await assertStatusAnnouncement('실행 중')
     await click(`${visible} .request-send`)
     await wait(`document.querySelector('${visible}')?.textContent.includes('실행이 취소되었습니다')`)
+    await assertStatusAnnouncement('실행 취소됨')
     for (let attempt = 0; attempt < 100 && !slowConnectionClosed; attempt++) { await delay(50) }
     assert.equal(slowConnectionClosed, true)
     const lostUrl = `http://127.0.0.1:${httpServer.address().port}/lost-response`
     await input(`${visible} .url-input`, lostUrl)
     await click(`${visible} .request-send`)
     await wait(`document.querySelector('${visible} .response-error')?.textContent.includes('서버에서 처리 성공 여부를 확인해 주세요.')`)
+    await assertStatusAnnouncement('응답을 받지 못했습니다. 요청을 다시 보내기 전에 서버에서 처리 성공 여부를 확인해 주세요.')
     assert.equal(lostResponses, 1)
     assert.equal(await renderer.evaluate(`document.querySelector('${visible} .url-input').value`), lostUrl)
     await input(`${visible} .url-input`, `http://127.0.0.1:${httpServer.address().port}/{{route}}`)
@@ -796,6 +810,15 @@ try {
     await input(`${visible} .url-input`, `http://127.0.0.1:${httpServer.address().port}/response-binary`)
     await click(`${visible} .request-send`)
     await wait(`Boolean(document.querySelector('${visible} .response-binary-notice'))`)
+    await assertStatusAnnouncement('실행 완료: 200')
+    const responseTabs = `${visible} .response-view-tabs [role="tab"]`
+    await renderer.evaluate(`document.querySelector(${JSON.stringify(`${responseTabs}[aria-selected="true"]`)}).focus();true`)
+    for (const [key, keyCode, expected] of [['ArrowLeft', 37, 'Payload'], ['ArrowLeft', 37, 'Headers'],
+      ['ArrowRight', 39, 'Payload'], ['ArrowRight', 39, 'Response']]) {
+      await pressKey(key, key, keyCode)
+      await wait(`document.activeElement.matches(${JSON.stringify(`${responseTabs}[aria-selected="true"]`)})
+        && document.activeElement.textContent.trim()===${JSON.stringify(expected)}`)
+    }
     assert.match(await renderer.evaluate(`document.querySelector('${visible} .response-metrics').textContent`), /본문 2 B/)
     const responseFile = path.join(root, 'download.bin')
     await main.evaluate(`(()=>{
@@ -808,8 +831,16 @@ try {
     })()`)
     try {
       async function saveResponseAndWait(message) {
-        await click(`${visible} .response-save-button`)
+        await renderer.evaluate(`document.querySelector(${JSON.stringify(`${responseTabs}[aria-selected="true"]`)}).focus();true`)
+        let focused = false
+        for (let step = 0; step < 4 && !focused; step++) {
+          await pressKey('Tab', 'Tab', 9)
+          focused = await renderer.evaluate("document.activeElement.matches('.response-save-button')")
+        }
+        assert.ok(focused, '응답 파일 저장 버튼은 키보드로 접근할 수 있어야 합니다.')
+        await pressKey('Enter', 'Enter', 13)
         await wait(`document.querySelector('${visible} .response-save-feedback')?.textContent === ${JSON.stringify(message)}`)
+        await assertStatusAnnouncement(message)
       }
       await saveResponseAndWait('저장을 취소했습니다.')
       await assert.rejects(readFile(responseFile), { code: 'ENOENT' })
