@@ -152,6 +152,7 @@ SQLite 연결·경로·SQL은 Main/DB Worker 내부에 둔다. Renderer는 작�
 | WORKSPACE_NOT_OPEN / WORKSPACE_NOT_FOUND | 현재 초안 유지, 폴더 다시 열기 |
 | WORKSPACE_ALREADY_EXISTS | 덮어쓰지 않고 기존 폴더 열기 안내 |
 | DOCUMENT_INVALID / FORMAT_UNSUPPORTED | 문서/필드 위치 안내, 원본 보호 |
+| GIT_MERGE_CONFLICT | 공유 JSON에 병합 충돌 표시가 남은 파일의 상대 경로를 안내. 외부 Git 도구에서 해결한 뒤 재열기 |
 | FILE_CONFLICT / RECORD_CONFLICT | 파일 원본 또는 개인 초안 충돌 표시, 수동 조정 |
 | IPC_UNAVAILABLE / IPC_TIMEOUT | 전송 실패와 저장 결과 불명확 상태를 구분. 읽기는 명시 재조회, 쓰기는 작업 상태 확인 |
 | BUSY / PAYLOAD_TOO_LARGE | 작업 중 또는 제한 초과 안내, 새 요청 자동 생성 없음 |

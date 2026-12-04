@@ -77,6 +77,12 @@ try {
   await wait(`document.querySelector('${visible} .workspace-folder-error')?.textContent.includes('지원하지 않는 작업 공간 포맷')`)
   assert.equal(await renderer.evaluate(`document.querySelector('${visible} .url-input').value`), '/unsaved-folder-edit')
   assert.equal(await readFile(futureFile, 'utf8'), futureManifest)
+  const conflictManifest = '<<<<<<< HEAD\n{}\n=======\n{"formatVersion":1}\n>>>>>>> peer\n'
+  await writeFile(futureFile, conflictManifest)
+  await openFolder(invalid)
+  await wait(`document.querySelector('${visible} .workspace-folder-error')?.textContent.includes('workspace.json에 Git 병합 충돌 표시')`)
+  assert.equal(await renderer.evaluate(`document.querySelector('${visible} .url-input').value`), '/unsaved-folder-edit')
+  assert.equal(await readFile(futureFile, 'utf8'), conflictManifest)
   await click(`${visible} .workspace-name`)
   await click('.workspace-option:first-child')
   assert.equal(await renderer.evaluate(`document.querySelector(${JSON.stringify(`${visible} .url-input`)}).value`), '{{baseUrl}}/unsaved-demo')

@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 
 const require = createRequire(import.meta.url)
 const { validateWorkspaceBundle, WORKSPACE_LIMITS } = require('../dist-electron/electron/workspace-format.cjs')
@@ -42,6 +44,39 @@ async function fixture(t, files = bundles.get('main')) {
 
 for (const [name, files] of bundles) { test(`공유 v1 정상 샘플: ${name}`, () => { assert.ok(validateWorkspaceBundle(encoded(files))) }) }
 for (const sample of samples.invalid) { test(`공유 v1 오류 샘플 거부: ${sample.name}`, () => { assert.throws(() => validateWorkspaceBundle(encoded(edit(bundles.get(sample.base), sample.edits)))) }) }
+
+test('실제 Git 병합 충돌의 파일을 안내하고 원본 보존 및 해결 후 재열기를 확인한다', async t => {
+  const { root, selected } = await fixture(t)
+  const git = (...args) => promisify(execFile)('git', ['-C', selected,
+    '-c', 'user.name=APIDOC Test', '-c', 'user.email=apidoc@example.invalid', '-c', 'commit.gpgSign=false', ...args])
+  const relative = Object.keys(bundles.get('main')).find(name => name.startsWith('apis/'))
+  const file = path.join(selected, relative)
+  const api = JSON.parse(await readFile(file, 'utf8'))
+  const side = JSON.stringify({ ...api, name: '브랜치 편집' })
+  const local = JSON.stringify({ ...api, name: '현재 편집' })
+  await git('init', '-b', 'main')
+  await git('add', '.')
+  await git('commit', '-m', 'Initial workspace')
+  await git('checkout', '-b', 'peer')
+  await writeFile(file, side)
+  await git('commit', '-am', 'Peer edit')
+  await git('checkout', 'main')
+  await writeFile(file, local)
+  await git('commit', '-am', 'Local edit')
+  await assert.rejects(git('merge', 'peer'), { code: 1 })
+  const conflict = await readFile(file)
+  const result = await workspaceResult({ requestId: randomUUID(), payload: {} }, true, () => readWorkspaceSnapshot(root))
+  assert.equal(result.ok, false)
+  assert.equal(result.error.code, 'GIT_MERGE_CONFLICT')
+  assert.ok(result.error.message.includes(relative))
+  assert.ok(!result.error.message.includes(selected))
+  assert.deepEqual(await readFile(file), conflict)
+  await writeFile(file, side)
+  await git('add', '--', relative)
+  await git('commit', '-m', 'Resolve workspace conflict')
+  const reopened = await readWorkspaceSnapshot(root)
+  assert.equal(reopened.apis.find(document => document.id === api.id).json, side)
+})
 
 test('snapshot은 실제 바이트 hash·고정 순서 revision을 반환하고 원문을 바꾸지 않는다', async t => {
   const { root, selected } = await fixture(t)

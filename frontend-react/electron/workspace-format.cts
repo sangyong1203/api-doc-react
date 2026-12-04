@@ -48,7 +48,26 @@ export function validateWorkspaceBundle(files: Record<string, string>): { id: st
       const bytes = Buffer.byteLength(json)
       total += bytes
       if (bytes > WORKSPACE_LIMITS.fileBytes || total > WORKSPACE_LIMITS.totalBytes) { throw new WorkspaceError('PAYLOAD_TOO_LARGE') }
-      const parsed: unknown = JSON.parse(json)
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(json)
+      } catch {
+        const start = /^<{7,} [^\r\n]+/m.exec(json)
+        const separator = /^={7,}\r?$/gm
+        const end = /^>{7,} [^\r\n]+/gm
+        if (start) {
+          separator.lastIndex = start.index + start[0].length
+          const middle = separator.exec(json)
+          if (middle) {
+            end.lastIndex = middle.index + middle[0].length
+            if (end.test(json) && (relative === 'workspace.json' || /^(apis|environments)\/[0-9a-f-]{36}\.json$/.test(relative))) {
+              throw new WorkspaceError('GIT_MERGE_CONFLICT',
+                `${relative}에 Git 병합 충돌 표시가 남아 있습니다. 외부 Git 도구에서 충돌을 해결한 뒤 다시 열어 주세요.`)
+            }
+          }
+        }
+        throw new WorkspaceError('DOCUMENT_INVALID')
+      }
       requireData(parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed))
       const data = parsed as Record<string, unknown>
       if (data.formatVersion !== 1) { throw new WorkspaceError('FORMAT_UNSUPPORTED') }

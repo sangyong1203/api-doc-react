@@ -31,7 +31,7 @@ test('Preload는 구현된 작업 폴더와 개인 설정·이력 메서드만 �
 })
 
 test('Preload는 개인 저장소 종료와 미지원 버전 응답을 전달한다', async () => {
-  for (const code of ['DATABASE_WORKER_STOPPED', 'DATABASE_VERSION_UNSUPPORTED', 'FORMAT_UNSUPPORTED']) {
+  for (const code of ['DATABASE_WORKER_STOPPED', 'DATABASE_VERSION_UNSUPPORTED', 'FORMAT_UNSUPPORTED', 'GIT_MERGE_CONFLICT']) {
     const { bridge, realm, calls } = fixture((_channel, input) => ({
       requestId: input.requestId, ok: false, error: { code, message: '데이터를 열 수 없습니다.' },
     }))
