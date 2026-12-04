@@ -49,7 +49,7 @@ export class PersonalDataStore {
 
   /** 알 수 없는 작업·필드는 거부합니다. SQL·DB 경로·범용 키 접근을 작업 DTO로 받지 않습니다. */
   execute(operation: PersonalOperation, input: unknown): unknown {
-    const writes = new Set<PersonalOperation>(['rememberWorkspace', 'savePreferences', 'saveDraft', 'removeDraft', 'recordHistory'])
+    const writes = new Set<PersonalOperation>(['rememberWorkspace', 'savePreferences', 'saveDraft', 'removeDraft', 'recordHistory', 'removeApiPersonalData'])
     try {
       switch (operation) {
         case 'rememberWorkspace': return this.rememberWorkspace(input)
@@ -76,6 +76,7 @@ export class PersonalDataStore {
         case 'saveDraft': return this.saveDraft(input)
         case 'removeDraft': return this.removeDraft(input)
         case 'recordHistory': return this.recordHistory(input)
+        case 'removeApiPersonalData': return this.removeApiPersonalData(input)
         case 'history': return this.history(input)
         case 'historyEntry': return this.historyEntry(input)
         default: throw new PersonalDatabaseError('INVALID_REQUEST')
@@ -190,6 +191,35 @@ export class PersonalDataStore {
       return { revision: next, json, updatedAt: now }
     })
   }
+  private removeApiPersonalData(input: unknown): null {
+    const data = object(input, ['scope', 'apiIds'])
+    const scope = this.workspace(data.scope)
+    requireData(Array.isArray(data.apiIds) && data.apiIds.length > 0 && data.apiIds.length <= 999)
+    const removed = new Set<string>()
+    for (const id of data.apiIds) { uuid(id); removed.add(id) }
+    return this.transaction(() => {
+      const keys = [scope.localFolderId, scope.workspaceId] as const
+      const removeHistory = this.database.prepare('DELETE FROM api_save_history WHERE local_folder_id = ? AND workspace_id = ? AND api_id = ?')
+      for (const apiId of removed) { removeHistory.run(...keys, apiId) }
+      const row = this.database.prepare('SELECT * FROM workspace_preferences WHERE local_folder_id = ? AND workspace_id = ?').get(...keys)
+      const record = this.record(row, json => validatePreferences(json, 'workspace'))
+      if (!record) { return null }
+      const settings = JSON.parse(record.json)
+      const previous = JSON.stringify(settings)
+      for (const field of ['openTabs', 'editorViews']) {
+        if (settings[field]) { settings[field] = settings[field].filter((item: { apiId: string }) => !removed.has(item.apiId)) }
+      }
+      if (removed.has(settings.activeApiId)) { settings.activeApiId = null }
+      const json = JSON.stringify(settings)
+      if (json !== previous) {
+        const next = this.compareRevision(row, record.revision)
+        this.database.prepare('UPDATE workspace_preferences SET revision = ?, json = ?, updated_at = ? WHERE local_folder_id = ? AND workspace_id = ?')
+          .run(next, validatePreferences(json, 'workspace'), this.now(), ...keys)
+      }
+      return null
+    })
+  }
+
   private draftKey(data: Record<string, unknown>): { keys: SQLInputValue[]; kind: 'api' | 'preset' } {
     const scope = this.workspace(data.scope)
     const target = object(data.target, ['kind', 'apiId', 'presetId'], ['kind', 'apiId'])

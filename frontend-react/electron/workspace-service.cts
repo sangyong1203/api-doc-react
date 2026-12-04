@@ -355,7 +355,10 @@ export class WorkspaceService {
     const request = { operationId: data.operationId, expectedRevision: data.expectedRevision, changes }
     const prior = await this.writer.status(scope, data.operationId)
     this.assertOwner(owner)
-    if (prior.status === 'committed') { return { ...await this.writer.commit(scope, request), history: 'not-required' } }
+    if (prior.status === 'committed') {
+      const result = await this.writer.commit(scope, request)
+      return this.managementResult(scope.localFolderId, result)
+    }
     if (prior.status === 'pending') { throw new WorkspaceError('WORKSPACE_RECOVERY_REQUIRED') }
     const snapshot = await readWorkspaceSnapshot(item.root)
     this.assertOwner(owner)
@@ -404,7 +407,7 @@ export class WorkspaceService {
           if (stableJson(expected) !== stableJson(api)) { throw new WorkspaceError('INVALID_REQUEST') }
         }
       } catch { throw new WorkspaceError('INVALID_REQUEST') }
-      return { ...await this.writer.commit(scope, request), history: 'not-required' }
+      return this.finishManagementCommit(scope, await this.writer.commit(scope, request))
     }
     for (const [id, parent] of previous.apiParents) {
       // 폴더 이동은 허용하지만 API만 다른 부모로 옮기거나 개별 삭제하는 것은 제한합니다.
@@ -413,18 +416,43 @@ export class WorkspaceService {
       }
     }
     // 파일 계층에서 변경 후 트리, API 참조 및 대상 파일 해시를 함께 검증합니다.
-    const result = await this.writer.commit(scope, request)
-    return { ...result, history: 'not-required' }
+    return this.finishManagementCommit(scope, await this.writer.commit(scope, request))
   }
+
+  private managementResult(localFolderId: string, result: Omit<CommittedWorkspace, 'history'>): CommittedWorkspace {
+    return this.results.get(`${localFolderId}:${result.operationId}`) ?? {
+      ...result, history: 'not-required',
+      ...(result.documents.some(document => document.kind === 'api' && document.hash === null) ? { personalCleanup: 'unknown' } : {}),
+    }
+  }
+
+  private async finishManagementCommit(
+    scope: { localFolderId: string; workspaceId: string }, result: Omit<CommittedWorkspace, 'history'>,
+  ): Promise<CommittedWorkspace> {
+    const apiIds = result.documents.filter(document => document.kind === 'api' && document.hash === null).map(document => document.id)
+    const committed: CommittedWorkspace = { ...result, history: 'not-required' }
+    if (!apiIds.length) { return committed }
+    try {
+      await this.queuePreferences(() => this.database.personal.removeApiPersonalData({
+        scope: { localFolderId: scope.localFolderId, workspaceId: scope.workspaceId }, apiIds,
+      }))
+      committed.personalCleanup = 'removed'
+    } catch { committed.personalCleanup = 'failed' }
+    this.rememberResult(scope.localFolderId, committed)
+    return committed
+  }
+
   async commitStatus(owner: WorkspaceOwner, input: unknown): Promise<CommitStatus> {
     const data = object(input, ['handle', 'operationId']); uuid(data.operationId)
     const item = this.connection(owner, data.handle)
     if (!this.writer) { throw new WorkspaceError('INTERNAL_ERROR') }
     const status = await this.writer.status({ root: item.root, ...item.connection }, data.operationId)
     if (status.status !== 'committed') { return status }
-    return { status: 'committed', result: this.results.get(`${item.connection.localFolderId}:${data.operationId}`) ?? {
-      ...status.result, history: status.result.documents.some(document => document.kind === 'workspace') ? 'not-required' : 'unknown',
-    } }
+    const localFolderId = item.connection.localFolderId
+    const result = status.result.documents.some(document => document.kind === 'workspace')
+      ? this.managementResult(localFolderId, status.result)
+      : this.results.get(`${localFolderId}:${data.operationId}`) ?? { ...status.result, history: 'unknown' as const }
+    return { status: 'committed', result }
   }
   private async saveApi(owner: WorkspaceOwner, input: unknown): Promise<CommittedWorkspace> {
     const data = object(input, ['handle', 'operationId', 'expectedRevision', 'selectedPresetId', 'presetManagement', 'changes'], ['handle', 'operationId', 'expectedRevision', 'selectedPresetId', 'changes'])
@@ -460,9 +488,12 @@ export class WorkspaceService {
         json: JSON.stringify({ payloadVersion: 1, common: { method: api.method, url: api.url, request: api.request, response: api.response, documentation: api.documentation }, selectedPreset: { id: selected.id, name: selected.name, values: selected.values } }) })
     } catch { history = 'failed' }
     const committed = { ...result, history }
-    this.results.set(key, committed)
-    if (this.results.size > 1000) { this.results.delete(this.results.keys().next().value!) }
+    this.rememberResult(scope.localFolderId, committed)
     return committed
+  }
+  private rememberResult(localFolderId: string, committed: CommittedWorkspace): void {
+    this.results.set(`${localFolderId}:${committed.operationId}`, committed)
+    if (this.results.size > 1000) { this.results.delete(this.results.keys().next().value!) }
   }
   release(owner: WorkspaceOwner, input: unknown): null {
     const data = object(input, ['handle'])

@@ -141,6 +141,7 @@ export type CommittedWorkspace = {
   documents: Array<{ kind: DocumentKind; id: EntityId; hash: ContentHash | null }>
   /** 파일 저장과 개인 DB는 별도 결과입니다. 이력 실패를 파일 저장 실패로 바꾸지 않습니다. */
   history: 'recorded' | 'not-required' | 'failed' | 'unknown'
+  personalCleanup?: 'removed' | 'failed' | 'unknown'
 }
 export type CommitStatus =
   | { status: 'pending' }

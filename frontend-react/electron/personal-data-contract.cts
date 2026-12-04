@@ -27,6 +27,7 @@ export type PersonalOperations = {
   removeDraft: { input: LocalDraftKey & { expectedRevision: number }; output: null }
   /** 파일 저장 성공을 확인한 Main 내부 저장 서비스 전용. Renderer/IPC에 임의 이력 추가로 노출하지 않습니다. */
   recordHistory: { input: { scope: LocalWorkspace; apiId: string; operationId: string; json: string }; output: SaveHistorySummary }
+  removeApiPersonalData: { input: { scope: LocalWorkspace; apiIds: string[] }; output: null }
   history: {
     input: { scope: LocalWorkspace; apiId: string; beforeId?: string | null; limit?: number }
     output: { items: SaveHistorySummary[]; nextBeforeId: string | null }
@@ -41,5 +42,5 @@ export type PersonalOperation = keyof PersonalOperations
  */
 export type PersonalDataClient = { [K in PersonalOperation]: (input: PersonalOperations[K]['input']) => Promise<PersonalOperations[K]['output']> }
 export const PERSONAL_OPERATIONS: PersonalOperation[] = [
-  'rememberWorkspace', 'workspacePath', 'workspaceByPath', 'preferences', 'savePreferences', 'drafts', 'draft', 'saveDraft', 'removeDraft', 'recordHistory', 'history', 'historyEntry',
+  'rememberWorkspace', 'workspacePath', 'workspaceByPath', 'preferences', 'savePreferences', 'drafts', 'draft', 'saveDraft', 'removeDraft', 'recordHistory', 'removeApiPersonalData', 'history', 'historyEntry',
 ]

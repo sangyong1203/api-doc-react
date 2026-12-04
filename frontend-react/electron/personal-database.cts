@@ -98,6 +98,7 @@ export function openPersonalDatabase(options: { userData: string; appVersion: st
           saveDraft: input => request('saveDraft', input),
           removeDraft: input => request('removeDraft', input),
           recordHistory: input => request('recordHistory', input),
+          removeApiPersonalData: input => request('removeApiPersonalData', input),
           history: input => request('history', input),
           historyEntry: input => request('historyEntry', input),
         }

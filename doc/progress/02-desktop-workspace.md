@@ -71,7 +71,9 @@
 - 검증: 2026-11-20 개발/Windows ASAR 앱에서 Electron 45.4.1·Node 24.22.3·SQLite 3.54.1 로드, 저장·조회·커밋·롤백·무결성·별도 앱 재실행 후 보존·읽기 전용 쓰기 거부 통과. 타입 검사·린트·빌드·패키징 통과. 명령은 [README](../../frontend-react/README.md#내장-sqlite-호환성-검증) 참조.
 - 검증: 2026-11-22 macOS arm64 개발 Electron에서도 같은 런타임 버전으로 `desktop:sqlite-test` 통과. 임시 프로필의 실제 Worker·SQLite에서 저장·조회·WAL·커밋·롤백·무결성·별도 앱 재실행 후 보존·읽기 전용 쓰기 거부 확인. 프로젝트 타입 검사 통과. macOS 패키징·설치본은 미검증.
 - 검증: [개인 DB 기반 테스트](../../frontend-react/electron/personal-database.test.mjs)·[개인 데이터 테스트](../../frontend-react/electron/personal-data.test.mjs)·[백업/복구 테스트](../../frontend-react/electron/personal-database-maintenance.test.mjs)·IPC 보안 테스트 통과. DTO/CAS·초안 128 MiB 경계·이력 중복/보관·백업 변조/공간 부족·순차 migration 롤백·복구 네 단계 및 COMMIT 전/후 강제 종료·원본 복귀 확인. 이력 512 MiB 정리는 메타데이터 계산 검사, Windows 파일 점유는 모의 오류 검사이며 migration 상위 버전은 테스트 fixture임. `frontend-react`에서 `npm run desktop:build` 후 `node --test electron/personal-database-maintenance.test.mjs electron/personal-data.test.mjs electron/personal-database.test.mjs electron/ipc-security.test.mjs`로 실행. macOS 실제 Main·Worker에서 저장/재열기·WAL 백업·원본 보존 복구·손상 DB 전용 Worker 복구 확인. 타입 검사·린트 통과. Mac ASAR에서는 폴더 정보 등록·조회와 정상 종료를 포함한 실제 Main·Worker 연결 확인. 현재 저장 서비스 전체의 Windows 실행·ASAR 검증은 남아 있음.
-- 남은 작업: 파일 삭제 후 개인 데이터 정리. Windows 실행본 재실행 후 설정·이력 보존, 파일 점유 및 설치·업데이트 시 데이터 보존 검증. 개인 설정 UI는 후속 범위.
+- 현재: 앱에서 API 파일을 삭제하면 같은 폴더의 해당 API 저장 이력과 열린 탭·활성 탭·본문 보기 설정을 정리한다. 파일 삭제와 DB 정리 결과를 구분한다.
+- 검증: 실제 SQLite Worker로 대상 이력과 탭 설정 정리, 다른 API·복제 폴더·환경 선택 보존, 파일 충돌 시 정리 방지, DB 정리 실패 시 파일 삭제 결과 보존을 확인했다.
+- 남은 작업: Windows 실행본 재실행 후 설정·이력 보존, 파일 점유 및 설치·업데이트 시 데이터 보존 검증. 개인 설정 UI는 후속 범위.
 
 ## 02.08 내부 처리 중단·데이터 버전 오류 처리
 

@@ -33,7 +33,10 @@ function selection(value: unknown): boolean {
 }
 const errorCodes = new Set(['INVALID_REQUEST', 'ACCESS_DENIED', 'WORKSPACE_NOT_OPEN', 'WORKSPACE_NOT_FOUND', 'WORKSPACE_ALREADY_EXISTS', 'DOCUMENT_INVALID', 'GIT_MERGE_CONFLICT', 'FORMAT_UNSUPPORTED', 'PATH_NOT_ALLOWED', 'FILE_CONFLICT', 'FILE_READ_FAILED', 'FILE_WRITE_FAILED', 'PAYLOAD_TOO_LARGE', 'BUSY', 'OPERATION_ID_REUSED', 'WORKSPACE_RECOVERY_REQUIRED', 'DATABASE_UNAVAILABLE', 'DATABASE_WORKER_STOPPED', 'DATABASE_VERSION_UNSUPPORTED', 'DATABASE_WRITE_FAILED', 'RECORD_CONFLICT', 'INTERNAL_ERROR', 'NOT_FOUND', 'HTTP_CANCELLED', 'HTTP_TIMEOUT', 'HTTP_NETWORK_FAILED', 'HTTP_RESPONSE_TOO_LARGE'])
 function committed(value: unknown): boolean {
-  return plain(value) && keys(value, ['operationId', 'revision', 'documents', 'history']) && uuid(value.operationId) && typeof value.revision === 'string' && hashPattern.test(value.revision)
+  return plain(value) && (keys(value, ['operationId', 'revision', 'documents', 'history'])
+    || keys(value, ['operationId', 'revision', 'documents', 'history', 'personalCleanup'])
+      && ['removed', 'failed', 'unknown'].includes(String(value.personalCleanup)))
+    && uuid(value.operationId) && typeof value.revision === 'string' && hashPattern.test(value.revision)
     && ['recorded', 'not-required', 'failed', 'unknown'].includes(String(value.history)) && Array.isArray(value.documents) && value.documents.length <= 1000
     && value.documents.every(document => plain(document) && keys(document, ['kind', 'id', 'hash']) && ['workspace', 'api', 'environment'].includes(String(document.kind)) && uuid(document.id)
       && (document.hash === null || typeof document.hash === 'string' && hashPattern.test(document.hash)))

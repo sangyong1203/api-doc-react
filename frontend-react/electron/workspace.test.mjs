@@ -231,6 +231,70 @@ async function saveFixture(t, historyFailure = false) {
   return { ...f, database, writer, owner, service, opened, api, payload }
 }
 
+test('앱에서 API를 삭제하면 같은 폴더의 해당 API 이력과 탭 설정만 정리한다', async t => {
+  const f = await saveFixture(t)
+  const { handle, localFolderId, workspaceId } = f.opened.connection
+  const scope = { localFolderId, workspaceId }
+  const apiId = f.api.id
+  const otherApi = JSON.parse(f.opened.snapshot.apis.find(item => item.id !== apiId).json)
+  await f.service.commit(f.owner, f.payload)
+  const snapshot = await f.service.snapshot(f.owner, { handle })
+  const clone = await f.database.personal.rememberWorkspace({
+    canonicalPath: path.join(f.directory, 'peer'), pathKey: path.join(f.directory, 'peer'), workspaceId, displayName: 'peer',
+  })
+  const [history] = (await f.database.personal.history({ scope, apiId })).items
+  const { json } = await f.database.personal.historyEntry({ scope, apiId, historyId: history.id })
+  await f.database.personal.recordHistory({ scope: clone, apiId, operationId: randomUUID(), json })
+  const { method, url, request, response, documentation } = otherApi
+  const preset = otherApi.presets.find(item => item.id === otherApi.defaultPresetId)
+  await f.database.personal.recordHistory({ scope, apiId: otherApi.id, operationId: randomUUID(),
+    json: JSON.stringify({ payloadVersion: 1, common: { method, url, request, response, documentation },
+      selectedPreset: { id: preset.id, name: preset.name, values: preset.values } }) })
+  const settings = {
+    openTabs: [{ apiId, selectedPresetId: f.api.defaultPresetId }, { apiId: otherApi.id, selectedPresetId: otherApi.defaultPresetId }],
+    activeApiId: apiId,
+    editorViews: [{ apiId, bodyView: 'json' }, { apiId: otherApi.id, bodyView: 'fields' }],
+  }
+  await f.service.editorPreferences(f.owner, { handle, settings })
+  const selectedId = snapshot.environments[0].id
+  await f.service.environmentSelection(f.owner, { handle, selectedId })
+  const manifest = JSON.parse(snapshot.workspace.json)
+  for (const collection of manifest.collections) {
+    for (const parent of [collection, ...collection.folders]) { parent.apiIds = parent.apiIds.filter(id => id !== apiId) }
+  }
+  const operationId = randomUUID()
+  const payload = { handle, operationId, expectedRevision: snapshot.revision, apiManagement: { apiId }, changes: [
+    { action: 'put', kind: 'workspace', id: workspaceId, expectedHash: snapshot.workspace.hash, json: JSON.stringify(manifest) },
+    { action: 'delete', kind: 'api', id: apiId, expectedHash: snapshot.apis.find(item => item.id === apiId).hash },
+  ] }
+  await assert.rejects(f.service.commit(f.owner, { ...payload, operationId: randomUUID(), expectedRevision: f.opened.snapshot.revision }), code('FILE_CONFLICT'))
+  assert.equal((await f.database.personal.history({ scope, apiId })).items.length, 1)
+  const result = await f.service.commit(f.owner, payload)
+  assert.equal(result.personalCleanup, 'removed')
+  assert.deepEqual(await f.service.commitStatus(f.owner, { handle, operationId }), { status: 'committed', result })
+  assert.equal((await f.database.personal.history({ scope, apiId })).items.length, 0)
+  assert.equal((await f.database.personal.history({ scope, apiId: otherApi.id })).items.length, 1)
+  assert.equal((await f.database.personal.history({ scope: clone, apiId })).items.length, 1)
+  assert.deepEqual(await f.service.editorPreferences(f.owner, { handle }),
+    { openTabs: [settings.openTabs[1]], activeApiId: null, editorViews: [settings.editorViews[1]] })
+  assert.deepEqual(await f.service.environmentSelection(f.owner, { handle }), { selectedId })
+  await assert.rejects(readFile(path.join(f.selected, 'apis', `${apiId}.json`)), { code: 'ENOENT' })
+  const next = await f.service.snapshot(f.owner, { handle })
+  for (const collection of manifest.collections) {
+    for (const parent of [collection, ...collection.folders]) { parent.apiIds = parent.apiIds.filter(id => id !== otherApi.id) }
+  }
+  t.mock.method(f.database.personal, 'removeApiPersonalData', async () => { throw Error('test DB failure') })
+  const failedCleanup = await f.service.commit(f.owner, {
+    handle, operationId: randomUUID(), expectedRevision: next.revision, apiManagement: { apiId: otherApi.id }, changes: [
+      { action: 'put', kind: 'workspace', id: workspaceId, expectedHash: next.workspace.hash, json: JSON.stringify(manifest) },
+      { action: 'delete', kind: 'api', id: otherApi.id, expectedHash: next.apis.find(item => item.id === otherApi.id).hash },
+    ],
+  })
+  assert.equal(failedCleanup.personalCleanup, 'failed')
+  await assert.rejects(readFile(path.join(f.selected, 'apis', `${otherApi.id}.json`)), { code: 'ENOENT' })
+  assert.equal((await f.database.personal.history({ scope, apiId: otherApi.id })).items.length, 1)
+})
+
 test('컬렉션과 폴더의 추가·수정·순서·이동 및 하위 API 삭제가 재열기 후 유지된다', async t => {
   const f = await saveFixture(t)
   const handle = f.opened.connection.handle

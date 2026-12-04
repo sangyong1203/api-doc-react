@@ -465,7 +465,9 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
       })
       setActiveId(current => newRequest?.id ?? (current && !locations.has(current) ? remaining?.request.id ?? null : current))
       clearPending()
-      setTreeError(null)
+      setTreeError(result.personalCleanup === 'failed' || result.personalCleanup === 'unknown'
+        ? 'API 파일을 삭제했습니다. 개인 저장 이력과 탭 설정의 정리 결과를 확인하지 못했습니다.'
+        : null)
       return null
     } catch {
       setTreePending(true)
@@ -629,7 +631,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
           }
         }
       }, deleteTarget.kind === 'api' ? { apiId: deleteTarget.id } : undefined)
-      setTreeError(message)
+      if (message) { setTreeError(message) }
       if (!message) { setDeleteTarget(null) }
       return
     }
@@ -1141,7 +1143,9 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
       {editTarget && <CollectionEditDialog target={editTarget} collections={collections} folders={folders} onClose={() => setEditTarget(null)} onSubmit={submitEntity} />}
       {(treeError || treePending) && <div className="collection-save-status fixed bottom-4 left-4 z-40 max-w-sm rounded-md border bg-popover p-3 text-sm shadow" role="status">
         {treeError && <p>{treeError}</p>}
-        {treePending && <Button variant="outline" disabled={saving} onClick={() => { void persistTree().then(setTreeError) }}>저장 상태 확인</Button>}
+        {treePending && <Button variant="outline" disabled={saving} onClick={() => {
+          void persistTree().then(error => { if (error) { setTreeError(error) } })
+        }}>저장 상태 확인</Button>}
       </div>}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(open) => { if (!open && !saving) { setDeleteTarget(null) } }}>
         <DialogContent className="collection-delete-dialog">
