@@ -4,7 +4,7 @@
 
 관련 기능: 01.08, 02.07~02.08. [개발 기획](plan.md) · [저장 설계](storage-design.md) · [IPC 계약](ipc-contract.md)
 
-이 문서는 사용자 확인을 거친 v1 구현 기준이다. 구현·연결·검증 상태는 [개인 저장소 진행 현황](progress/02-desktop-workspace.md#0207-sqlite-개인-설정초안저장-이력)에서 관리한다.
+이 문서는 사용자 확인을 거친 v1 구현 기준이다. 구현·연결·검증 상태는 [개인 저장소 진행 현황](progress/02-desktop-workspace.md#0207-sqlite-개인-설정저장-이력)에서 관리한다.
 
 ## 1. 저장 범위와 위치
 
