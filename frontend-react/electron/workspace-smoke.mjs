@@ -45,8 +45,8 @@ async function input(selector, value) {
   assert.equal(await renderer.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return false;const prototype=e instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));return true})()`), true)
   await delay(100)
 }
-async function pressKey(key, code, windowsVirtualKeyCode) {
-  const event = { key, code, windowsVirtualKeyCode }
+async function pressKey(key, code, windowsVirtualKeyCode, modifiers = 0) {
+  const event = { key, code, windowsVirtualKeyCode, modifiers }
   await renderer.send('Input.dispatchKeyEvent', { type: 'keyDown', ...event, ...(key === 'Enter' ? { text: '\r' } : {}) })
   await renderer.send('Input.dispatchKeyEvent', { type: 'keyUp', ...event })
 }
@@ -80,6 +80,34 @@ try {
   const loadedCapture = await renderer.send('Page.captureScreenshot', { format: 'png' })
   await writeFile('out/workspace-loaded-smoke.png', Buffer.from(loadedCapture.data, 'base64'))
   await input(`${visible} .url-input`, '/unsaved-folder-edit')
+  const { nodes: accessibilityNodes } = await renderer.send('Accessibility.getFullAXTree')
+  const accessible = (role, name) => accessibilityNodes.find(node => !node.ignored
+    && node.role?.value === role && (typeof name === 'string' ? node.name?.value === name : name.test(node.name?.value ?? '')))
+  for (const name of ['작업 공간 선택', '저장', '실행']) {
+    assert.ok(accessible('button', name), `접근성 버튼 이름: ${name}`)
+  }
+  assert.ok(accessible('button', /탭 닫기$/))
+  assert.ok(accessible('textbox', '요청 URL'))
+  assert.ok(accessible('region', '요청 및 응답 결과'))
+  const selectedApi = accessible('tab', /미저장/)
+  assert.ok(selectedApi?.properties.some(property => property.name === 'selected' && property.value.value === true))
+
+  await renderer.evaluate(`document.querySelector('${visible} .workspace-name').focus();true`)
+  const focusTargets = ['.collection-request', '.workspace-tab-select', '.tab-close', '.request-save', '.url-input', '.request-send']
+  const reached = new Set()
+  for (let step = 0; step < 120 && reached.size < focusTargets.length; step++) {
+    await pressKey('Tab', 'Tab', 9)
+    const target = await renderer.evaluate(`document.activeElement.closest(${JSON.stringify(focusTargets.join(','))})?.classList.value`)
+    if (target) {
+      for (const selector of focusTargets) {
+        if (target.split(' ').includes(selector.slice(1))) { reached.add(selector) }
+      }
+    }
+  }
+  assert.deepEqual([...reached].sort(), [...focusTargets].sort())
+  await pressKey('Tab', 'Tab', 9, 8)
+  assert.equal(await renderer.evaluate("document.activeElement.matches('.url-input')"), true)
+  console.log('Accessibility tree and Tab navigation passed for the primary editing flow.')
   await openFolder(null)
   assert.equal(await renderer.evaluate(`document.querySelector(${JSON.stringify(`${visible} .url-input`)}).value`), '/unsaved-folder-edit')
   await openFolder(invalid)
