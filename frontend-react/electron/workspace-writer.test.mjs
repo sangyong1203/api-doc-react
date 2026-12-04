@@ -6,8 +6,9 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, readdir, lstat } from 'node:fs
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { promisify } from 'node:util'
 
 const require = createRequire(import.meta.url)
 const { WorkspaceWriter } = require('../dist-electron/electron/workspace-writer.cjs')
@@ -436,19 +437,32 @@ test('공유 문서 직렬화는 실제 v1 스키마 속성 순서·UUID 맵 정
   }
 })
 
-test('실제 API 파일 저장은 다른 세트/환경/manifest를 보존하고 비선택 세트 오류도 거부', async t => {
+test('실제 API 파일 저장은 같은 내용에 Git diff를 남기지 않고 관련 파일만 변경한다', async t => {
   const f = await fixture(t)
   const samples = JSON.parse(await readFile('../doc/storage-v1.samples.json', 'utf8'))
   const files = samples.valid.find(sample => sample.name === 'main').files
   for (const [relative, data] of Object.entries(files)) {
     const file = path.join(f.workspace, relative)
     await mkdir(path.dirname(file), { recursive: true })
-    await writeFile(file, JSON.stringify(data))
+    const kind = relative === 'workspace.json' ? 'workspace' : relative.startsWith('apis/') ? 'api' : 'environment'
+    await writeFile(file, serializeWorkspaceDocument(kind, data))
   }
+  const git = async (...args) => (await promisify(execFile)('git', ['-C', f.workspace,
+    '-c', 'user.name=API Doc Test', '-c', 'user.email=apidoc@example.invalid',
+    '-c', 'commit.gpgSign=false', '-c', 'core.autocrlf=false', ...args])).stdout.trim()
+  await git('init', '-b', 'main')
+  await git('add', 'workspace.json', 'apis', 'environments')
+  await git('commit', '-m', 'Initial workspace')
   const before = await readWorkspaceSnapshot(f.scope.root)
   const scope = { ...f.scope, workspaceId: before.workspace.id }
   const api = before.apis.find(document => JSON.parse(document.json).presets.length > 1)
   assert.ok(api)
+  const apiPath = `apis/${api.id}.json`
+  const beforeStat = await lstat(path.join(f.workspace, apiPath))
+  await f.writer.commit(scope, { operationId: randomUUID(), expectedRevision: before.revision,
+    changes: [{ action: 'put', kind: 'api', id: api.id, expectedHash: api.hash, json: JSON.stringify(JSON.parse(api.json)) }] })
+  assert.equal(await git('status', '--porcelain'), '')
+  assert.equal((await lstat(path.join(f.workspace, apiPath))).ino, beforeStat.ino)
   const edited = { ...JSON.parse(api.json), url: '{{baseUrl}}/saved-by-file-layer' }
   await f.writer.commit(scope, { operationId: randomUUID(), expectedRevision: before.revision, changes: [{ action: 'put', kind: 'api', id: api.id, expectedHash: api.hash, json: JSON.stringify(edited) }] })
   const saved = await readWorkspaceSnapshot(scope.root)
@@ -457,6 +471,7 @@ test('실제 API 파일 저장은 다른 세트/환경/manifest를 보존하고 
   assert.equal(saved.workspace.hash, before.workspace.hash)
   assert.deepEqual(saved.environments, before.environments)
   assert.deepEqual(saved.apis.filter(document => document.id !== api.id), before.apis.filter(document => document.id !== api.id))
+  assert.equal(await git('status', '--porcelain'), `M ${apiPath}`)
   const invalid = structuredClone(edited)
   invalid.presets[1].values.query[randomUUID()] = { enabled: true, value: 'unknown field' }
   await assert.rejects(f.writer.commit(scope, { operationId: randomUUID(), expectedRevision: saved.revision, changes: [{ action: 'put', kind: 'api', id: api.id, expectedHash: savedApi.hash, json: JSON.stringify(invalid) }] }), expectCode('DOCUMENT_INVALID'))
