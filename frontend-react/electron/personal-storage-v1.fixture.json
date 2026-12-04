@@ -1,0 +1,454 @@
+{
+  "source": "APIDOC 0.1.0 / b61edb2 / personal storage v1",
+  "statements": [
+    "CREATE TABLE schema_migrations (\n    version INTEGER PRIMARY KEY CHECK (version > 0),\n    applied_at TEXT NOT NULL CHECK (length(applied_at) = 24\n    AND coalesce(strftime('%Y-%m-%dT%H:%M:%fZ', applied_at) = applied_at, 0)),\n    app_version TEXT NOT NULL CHECK (length(app_version) BETWEEN 1 AND 128),\n    migration_checksum TEXT NOT NULL CHECK (length(migration_checksum) = 64 AND migration_checksum NOT GLOB '*[^0-9a-f]*')\n  ) STRICT",
+    "CREATE TABLE local_folders (\n    local_folder_id TEXT NOT NULL CHECK (length(local_folder_id) = 36\n    AND substr(local_folder_id, 9, 1) = '-' AND substr(local_folder_id, 14, 1) = '-'\n    AND substr(local_folder_id, 19, 1) = '-' AND substr(local_folder_id, 24, 1) = '-'\n    AND length(replace(local_folder_id, '-', '')) = 32\n    AND replace(local_folder_id, '-', '') NOT GLOB '*[^0-9a-f]*') PRIMARY KEY,\n    canonical_path TEXT NOT NULL CHECK (length(canonical_path) > 0),\n    path_key TEXT NOT NULL UNIQUE CHECK (length(path_key) > 0),\n    created_at TEXT NOT NULL CHECK (length(created_at) = 24\n    AND coalesce(strftime('%Y-%m-%dT%H:%M:%fZ', created_at) = created_at, 0)), last_opened_at TEXT NOT NULL CHECK (length(last_opened_at) = 24\n    AND coalesce(strftime('%Y-%m-%dT%H:%M:%fZ', last_opened_at) = last_opened_at, 0)),\n    hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1))\n  ) STRICT",
+    "CREATE TABLE workspace_links (\n    local_folder_id TEXT NOT NULL CHECK (length(local_folder_id) = 36\n    AND substr(local_folder_id, 9, 1) = '-' AND substr(local_folder_id, 14, 1) = '-'\n    AND substr(local_folder_id, 19, 1) = '-' AND substr(local_folder_id, 24, 1) = '-'\n    AND length(replace(local_folder_id, '-', '')) = 32\n    AND replace(local_folder_id, '-', '') NOT GLOB '*[^0-9a-f]*'), workspace_id TEXT NOT NULL CHECK (length(workspace_id) = 36\n    AND substr(workspace_id, 9, 1) = '-' AND substr(workspace_id, 14, 1) = '-'\n    AND substr(workspace_id, 19, 1) = '-' AND substr(workspace_id, 24, 1) = '-'\n    AND length(replace(workspace_id, '-', '')) = 32\n    AND replace(workspace_id, '-', '') NOT GLOB '*[^0-9a-f]*'), display_name TEXT NOT NULL,\n    last_opened_at TEXT NOT NULL CHECK (length(last_opened_at) = 24\n    AND coalesce(strftime('%Y-%m-%dT%H:%M:%fZ', last_opened_at) = last_opened_at, 0)),\n    PRIMARY KEY (local_folder_id, workspace_id),\n    FOREIGN KEY (local_folder_id) REFERENCES local_folders(local_folder_id) ON DELETE RESTRICT\n  ) STRICT",
+    "CREATE TABLE app_preferences (\n    singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),\n    revision INTEGER NOT NULL CHECK (revision BETWEEN 0 AND 9007199254740991), payload_version INTEGER NOT NULL CHECK (payload_version = 1),\n    json TEXT NOT NULL CHECK (length(CAST(json AS BLOB)) <= 262144\n      AND CASE WHEN json_valid(json) THEN coalesce(json_type(json) = 'object'\n        AND json_type(json, '$.payloadVersion') = 'integer'\n        AND json_extract(json, '$.payloadVersion') = payload_version, 0) ELSE 0 END), updated_at TEXT NOT NULL CHECK (length(updated_at) = 24\n    AND coalesce(strftime('%Y-%m-%dT%H:%M:%fZ', updated_at) = updated_at, 0))\n  ) STRICT",
+    "CREATE TABLE workspace_preferences (\n    local_folder_id TEXT NOT NULL CHECK (length(local_folder_id) = 36\n    AND substr(local_folder_id, 9, 1) = '-' AND substr(local_folder_id, 14, 1) = '-'\n    AND substr(local_folder_id, 19, 1) = '-' AND substr(local_folder_id, 24, 1) = '-'\n    AND length(replace(local_folder_id, '-', '')) = 32\n    AND replace(local_folder_id, '-', '') NOT GLOB '*[^0-9a-f]*'), workspace_id TEXT NOT NULL CHECK (length(workspace_id) = 36\n    AND substr(workspace_id, 9, 1) = '-' AND substr(workspace_id, 14, 1) = '-'\n    AND substr(workspace_id, 19, 1) = '-' AND substr(workspace_id, 24, 1) = '-'\n    AND length(replace(workspace_id, '-', '')) = 32\n    AND replace(workspace_id, '-', '') NOT GLOB '*[^0-9a-f]*'), revision INTEGER NOT NULL CHECK (revision BETWEEN 0 AND 9007199254740991), payload_version INTEGER NOT NULL CHECK (payload_version = 1),\n    json TEXT NOT NULL CHECK (length(CAST(json AS BLOB)) <= 262144\n      AND CASE WHEN json_valid(json) THEN coalesce(json_type(json) = 'object'\n        AND json_type(json, '$.payloadVersion') = 'integer'\n        AND json_extract(json, '$.payloadVersion') = payload_version, 0) ELSE 0 END), updated_at TEXT NOT NULL CHECK (length(updated_at) = 24\n    AND coalesce(strftime('%Y-%m-%dT%H:%M:%fZ', updated_at) = updated_at, 0)),\n    PRIMARY KEY (local_folder_id, workspace_id), FOREIGN KEY (local_folder_id, workspace_id) REFERENCES workspace_links(local_folder_id, workspace_id) ON DELETE RESTRICT\n  ) STRICT",
+    "CREATE TABLE drafts (\n    local_folder_id TEXT NOT NULL CHECK (length(local_folder_id) = 36\n    AND substr(local_folder_id, 9, 1) = '-' AND substr(local_folder_id, 14, 1) = '-'\n    AND substr(local_folder_id, 19, 1) = '-' AND substr(local_folder_id, 24, 1) = '-'\n    AND length(replace(local_folder_id, '-', '')) = 32\n    AND replace(local_folder_id, '-', '') NOT GLOB '*[^0-9a-f]*'), workspace_id TEXT NOT NULL CHECK (length(workspace_id) = 36\n    AND substr(workspace_id, 9, 1) = '-' AND substr(workspace_id, 14, 1) = '-'\n    AND substr(workspace_id, 19, 1) = '-' AND substr(workspace_id, 24, 1) = '-'\n    AND length(replace(workspace_id, '-', '')) = 32\n    AND replace(workspace_id, '-', '') NOT GLOB '*[^0-9a-f]*'), api_id TEXT NOT NULL CHECK (length(api_id) = 36\n    AND substr(api_id, 9, 1) = '-' AND substr(api_id, 14, 1) = '-'\n    AND substr(api_id, 19, 1) = '-' AND substr(api_id, 24, 1) = '-'\n    AND length(replace(api_id, '-', '')) = 32\n    AND replace(api_id, '-', '') NOT GLOB '*[^0-9a-f]*'),\n    target_kind TEXT NOT NULL CHECK (target_kind IN ('api', 'preset')),\n    target_id TEXT NOT NULL CHECK (length(target_id) = 36\n    AND substr(target_id, 9, 1) = '-' AND substr(target_id, 14, 1) = '-'\n    AND substr(target_id, 19, 1) = '-' AND substr(target_id, 24, 1) = '-'\n    AND length(replace(target_id, '-', '')) = 32\n    AND replace(target_id, '-', '') NOT GLOB '*[^0-9a-f]*'), edit_session_id TEXT NOT NULL CHECK (length(edit_session_id) = 36\n    AND substr(edit_session_id, 9, 1) = '-' AND substr(edit_session_id, 14, 1) = '-'\n    AND substr(edit_session_id, 19, 1) = '-' AND substr(edit_session_id, 24, 1) = '-'\n    AND length(replace(edit_session_id, '-', '')) = 32\n    AND replace(edit_session_id, '-', '') NOT GLOB '*[^0-9a-f]*'), revision INTEGER NOT NULL CHECK (revision BETWEEN 0 AND 9007199254740991),\n    base_revision TEXT NOT NULL CHECK (length(base_revision) = 71 AND substr(base_revision, 1, 7) = 'sha256:'\n      AND substr(base_revision, 8) NOT GLOB '*[^0-9a-f]*'),\n    payload_version INTEGER NOT NULL CHECK (payload_version = 1),\n    json TEXT NOT NULL CHECK (length(CAST(json AS BLOB)) <= 8388608\n      AND CASE WHEN json_valid(json) THEN coalesce(json_type(json) = 'object'\n        AND json_type(json, '$.payloadVersion') = 'integer'\n        AND json_extract(json, '$.payloadVersion') = payload_version, 0) ELSE 0 END),\n    byte_size INTEGER NOT NULL CHECK (byte_size = length(CAST(json AS BLOB))),\n    updated_at TEXT NOT NULL CHECK (length(updated_at) = 24\n    AND coalesce(strftime('%Y-%m-%dT%H:%M:%fZ', updated_at) = updated_at, 0)),\n    CHECK (target_kind <> 'api' OR target_id = api_id),\n    PRIMARY KEY (local_folder_id, workspace_id, api_id, target_kind, target_id, edit_session_id),\n    FOREIGN KEY (local_folder_id, workspace_id) REFERENCES workspace_links(local_folder_id, workspace_id) ON DELETE RESTRICT\n  ) STRICT",
+    "CREATE TABLE api_save_history (\n    id TEXT NOT NULL CHECK (length(id) = 36\n    AND substr(id, 9, 1) = '-' AND substr(id, 14, 1) = '-'\n    AND substr(id, 19, 1) = '-' AND substr(id, 24, 1) = '-'\n    AND length(replace(id, '-', '')) = 32\n    AND replace(id, '-', '') NOT GLOB '*[^0-9a-f]*') PRIMARY KEY, local_folder_id TEXT NOT NULL CHECK (length(local_folder_id) = 36\n    AND substr(local_folder_id, 9, 1) = '-' AND substr(local_folder_id, 14, 1) = '-'\n    AND substr(local_folder_id, 19, 1) = '-' AND substr(local_folder_id, 24, 1) = '-'\n    AND length(replace(local_folder_id, '-', '')) = 32\n    AND replace(local_folder_id, '-', '') NOT GLOB '*[^0-9a-f]*'), workspace_id TEXT NOT NULL CHECK (length(workspace_id) = 36\n    AND substr(workspace_id, 9, 1) = '-' AND substr(workspace_id, 14, 1) = '-'\n    AND substr(workspace_id, 19, 1) = '-' AND substr(workspace_id, 24, 1) = '-'\n    AND length(replace(workspace_id, '-', '')) = 32\n    AND replace(workspace_id, '-', '') NOT GLOB '*[^0-9a-f]*'), api_id TEXT NOT NULL CHECK (length(api_id) = 36\n    AND substr(api_id, 9, 1) = '-' AND substr(api_id, 14, 1) = '-'\n    AND substr(api_id, 19, 1) = '-' AND substr(api_id, 24, 1) = '-'\n    AND length(replace(api_id, '-', '')) = 32\n    AND replace(api_id, '-', '') NOT GLOB '*[^0-9a-f]*'), operation_id TEXT NOT NULL CHECK (length(operation_id) = 36\n    AND substr(operation_id, 9, 1) = '-' AND substr(operation_id, 14, 1) = '-'\n    AND substr(operation_id, 19, 1) = '-' AND substr(operation_id, 24, 1) = '-'\n    AND length(replace(operation_id, '-', '')) = 32\n    AND replace(operation_id, '-', '') NOT GLOB '*[^0-9a-f]*'),\n    saved_at TEXT NOT NULL CHECK (length(saved_at) = 24\n    AND coalesce(strftime('%Y-%m-%dT%H:%M:%fZ', saved_at) = saved_at, 0)), preset_id TEXT NOT NULL CHECK (length(preset_id) = 36\n    AND substr(preset_id, 9, 1) = '-' AND substr(preset_id, 14, 1) = '-'\n    AND substr(preset_id, 19, 1) = '-' AND substr(preset_id, 24, 1) = '-'\n    AND length(replace(preset_id, '-', '')) = 32\n    AND replace(preset_id, '-', '') NOT GLOB '*[^0-9a-f]*'), preset_name TEXT NOT NULL,\n    method TEXT NOT NULL, url TEXT NOT NULL, payload_version INTEGER NOT NULL CHECK (payload_version = 1),\n    json TEXT NOT NULL CHECK (length(CAST(json AS BLOB)) <= 8388608\n      AND CASE WHEN json_valid(json) THEN coalesce(json_type(json) = 'object'\n        AND json_type(json, '$.payloadVersion') = 'integer'\n        AND json_extract(json, '$.payloadVersion') = payload_version, 0) ELSE 0 END),\n    byte_size INTEGER NOT NULL CHECK (byte_size = length(CAST(json AS BLOB))),\n    UNIQUE (local_folder_id, workspace_id, operation_id, api_id), FOREIGN KEY (local_folder_id, workspace_id) REFERENCES workspace_links(local_folder_id, workspace_id) ON DELETE RESTRICT\n  ) STRICT",
+    "CREATE INDEX drafts_by_api_updated ON drafts (local_folder_id, workspace_id, api_id, updated_at DESC)",
+    "CREATE INDEX history_by_api_saved ON api_save_history (local_folder_id, workspace_id, api_id, saved_at DESC, id DESC)",
+    "PRAGMA application_id = 1095779395",
+    "PRAGMA user_version = 1",
+    "INSERT INTO schema_migrations VALUES (1, '2026-12-04T06:48:39.036Z', '0.1.0', 'd00820e7d58eb00905065301063c8f9434a09e3a787d8c4e1e805cc732b0779f')",
+    "INSERT INTO local_folders VALUES ('ad47fd5f-10ff-47ff-9c19-90b6a4cd04f8', '/fixture/prior-workspace', '/fixture/prior-workspace', '2026-12-04T06:48:39.042Z', '2026-12-04T06:48:39.042Z', 0)",
+    "INSERT INTO workspace_links VALUES ('ad47fd5f-10ff-47ff-9c19-90b6a4cd04f8', '00000001-0000-4000-8000-000000000000', 'v1 compatibility fixture', '2026-12-04T06:48:39.042Z')",
+    "INSERT INTO app_preferences VALUES (1, 0, 1, '{\"lastWorkspace\":{\"localFolderId\":\"ad47fd5f-10ff-47ff-9c19-90b6a4cd04f8\",\"workspaceId\":\"00000001-0000-4000-8000-000000000000\"},\"payloadVersion\":1,\"theme\":\"dark\"}', '2026-12-04T06:48:39.043Z')",
+    "INSERT INTO workspace_preferences VALUES ('ad47fd5f-10ff-47ff-9c19-90b6a4cd04f8', '00000001-0000-4000-8000-000000000000', 0, 1, '{\"activeApiId\":\"0000000a-0000-4000-8000-000000000000\",\"editorViews\":[{\"apiId\":\"0000000a-0000-4000-8000-000000000000\",\"bodyView\":\"json\"}],\"openTabs\":[{\"apiId\":\"0000000b-0000-4000-8000-000000000000\",\"selectedPresetId\":null},{\"apiId\":\"0000000a-0000-4000-8000-000000000000\",\"selectedPresetId\":\"000000c8-0000-4000-8000-000000000000\"}],\"payloadVersion\":1,\"selectedEnvironmentId\":\"00000014-0000-4000-8000-000000000000\"}', '2026-12-04T06:48:39.043Z')",
+    "INSERT INTO api_save_history VALUES ('e4f75a2d-c5d3-486d-a151-f50b270530c1', 'ad47fd5f-10ff-47ff-9c19-90b6a4cd04f8', '00000001-0000-4000-8000-000000000000', '0000000a-0000-4000-8000-000000000000', '12345678-1234-4234-8234-123456781234', '2026-12-04T06:48:39.044Z', '000000c8-0000-4000-8000-000000000000', '입력 세트 1', 'PATCH', '{{baseUrl}}/robots/{{robotId}}', 1, '{\"common\":{\"documentation\":{\"description\":\"로봇 정보 수정\\n명세와 입력 세트를 공유합니다.\",\"requestExample\":\"{\\\"count\\\":0,\\\"enabled\\\":false}\",\"responseExample\":\"{\\\"count\\\":1}\"},\"method\":\"PATCH\",\"request\":{\"body\":{\"format\":\"json\",\"json\":[{\"description\":\"\",\"id\":\"0000006e-0000-4000-8000-000000000000\",\"name\":\"$\",\"parentId\":null,\"required\":false,\"type\":\"object\"},{\"description\":\"\",\"id\":\"0000006f-0000-4000-8000-000000000000\",\"name\":\"count\",\"parentId\":\"0000006e-0000-4000-8000-000000000000\",\"required\":true,\"type\":\"number\"},{\"description\":\"\",\"id\":\"00000070-0000-4000-8000-000000000000\",\"name\":\"enabled\",\"parentId\":\"0000006e-0000-4000-8000-000000000000\",\"required\":true,\"type\":\"boolean\"},{\"description\":\"\",\"id\":\"00000071-0000-4000-8000-000000000000\",\"name\":\"note\",\"parentId\":\"0000006e-0000-4000-8000-000000000000\",\"required\":false,\"type\":\"string\"},{\"description\":\"\",\"id\":\"00000072-0000-4000-8000-000000000000\",\"name\":\"tags\",\"parentId\":\"0000006e-0000-4000-8000-000000000000\",\"required\":false,\"type\":\"string array\"},{\"description\":\"\",\"id\":\"00000073-0000-4000-8000-000000000000\",\"name\":\"robot\",\"parentId\":\"0000006e-0000-4000-8000-000000000000\",\"required\":false,\"type\":\"object\"},{\"description\":\"\",\"id\":\"00000074-0000-4000-8000-000000000000\",\"name\":\"same\",\"parentId\":\"00000073-0000-4000-8000-000000000000\",\"required\":false,\"type\":\"string\"},{\"description\":\"\",\"id\":\"00000075-0000-4000-8000-000000000000\",\"name\":\"other\",\"parentId\":\"0000006e-0000-4000-8000-000000000000\",\"required\":false,\"type\":\"object\"},{\"description\":\"\",\"id\":\"00000076-0000-4000-8000-000000000000\",\"name\":\"same\",\"parentId\":\"00000075-0000-4000-8000-000000000000\",\"required\":false,\"type\":\"string\"},{\"description\":\"\",\"id\":\"00000077-0000-4000-8000-000000000000\",\"name\":\"nothing\",\"parentId\":\"0000006e-0000-4000-8000-000000000000\",\"required\":false,\"type\":\"null\"},{\"description\":\"\",\"id\":\"00000078-0000-4000-8000-000000000000\",\"name\":\"events\",\"parentId\":\"0000006e-0000-4000-8000-000000000000\",\"required\":false,\"type\":\"object array\"},{\"description\":\"\",\"id\":\"00000079-0000-4000-8000-000000000000\",\"name\":\"0\",\"parentId\":\"00000078-0000-4000-8000-000000000000\",\"required\":false,\"type\":\"object\"},{\"description\":\"\",\"id\":\"0000007a-0000-4000-8000-000000000000\",\"name\":\"id\",\"parentId\":\"00000079-0000-4000-8000-000000000000\",\"required\":false,\"type\":\"number\"},{\"description\":\"\",\"id\":\"0000007b-0000-4000-8000-000000000000\",\"name\":\"mixed\",\"parentId\":\"0000006e-0000-4000-8000-000000000000\",\"required\":false,\"type\":\"array\"},{\"description\":\"\",\"id\":\"0000007c-0000-4000-8000-000000000000\",\"name\":\"0\",\"parentId\":\"0000007b-0000-4000-8000-000000000000\",\"required\":false,\"type\":\"number\"},{\"description\":\"\",\"id\":\"0000007d-0000-4000-8000-000000000000\",\"name\":\"1\",\"parentId\":\"0000007b-0000-4000-8000-000000000000\",\"required\":false,\"type\":\"boolean\"},{\"description\":\"\",\"id\":\"0000007e-0000-4000-8000-000000000000\",\"name\":\"2\",\"parentId\":\"0000007b-0000-4000-8000-000000000000\",\"required\":false,\"type\":\"null\"},{\"description\":\"\",\"id\":\"0000007f-0000-4000-8000-000000000000\",\"name\":\"empty\",\"parentId\":\"0000006e-0000-4000-8000-000000000000\",\"required\":false,\"type\":\"array\"},{\"description\":\"\",\"id\":\"00000080-0000-4000-8000-000000000000\",\"name\":\"numbers\",\"parentId\":\"0000006e-0000-4000-8000-000000000000\",\"required\":false,\"type\":\"number array\"},{\"description\":\"\",\"id\":\"00000081-0000-4000-8000-000000000000\",\"name\":\"flags\",\"parentId\":\"0000006e-0000-4000-8000-000000000000\",\"required\":false,\"type\":\"boolean array\"},{\"description\":\"\",\"id\":\"00000082-0000-4000-8000-000000000000\",\"name\":\"optional\",\"parentId\":\"0000006e-0000-4000-8000-000000000000\",\"required\":false,\"type\":\"number\"},{\"description\":\"\",\"id\":\"00000083-0000-4000-8000-000000000000\",\"name\":\"excluded\",\"parentId\":\"0000006e-0000-4000-8000-000000000000\",\"required\":true,\"type\":\"number\"}],\"multipart\":[]},\"headers\":[{\"description\":\"\",\"id\":\"00000069-0000-4000-8000-000000000000\",\"name\":\"X-Tag\",\"required\":false,\"type\":\"string\"},{\"description\":\"\",\"id\":\"0000006a-0000-4000-8000-000000000000\",\"name\":\"X-Tag\",\"required\":false,\"type\":\"string\"},{\"description\":\"\",\"id\":\"0000006b-0000-4000-8000-000000000000\",\"name\":\"Authorization\",\"required\":false,\"type\":\"string\"},{\"description\":\"\",\"id\":\"0000006c-0000-4000-8000-000000000000\",\"name\":\"X-Key\",\"required\":false,\"type\":\"string\"}],\"path\":[{\"description\":\"\",\"id\":\"00000064-0000-4000-8000-000000000000\",\"name\":\"robotId\",\"required\":true,\"type\":\"string\"}],\"query\":[{\"arrayFormat\":\"repeat\",\"description\":\"\",\"id\":\"00000065-0000-4000-8000-000000000000\",\"name\":\"ids\",\"required\":true,\"type\":\"number array\"},{\"arrayFormat\":\"comma\",\"description\":\"\",\"id\":\"00000066-0000-4000-8000-000000000000\",\"name\":\"ids\",\"required\":false,\"type\":\"number array\"},{\"arrayFormat\":\"repeat\",\"description\":\"\",\"id\":\"00000067-0000-4000-8000-000000000000\",\"name\":\"active\",\"required\":false,\"type\":\"boolean\"},{\"arrayFormat\":\"repeat\",\"description\":\"\",\"id\":\"00000068-0000-4000-8000-000000000000\",\"name\":\"label\",\"required\":false,\"type\":\"string\"}]},\"response\":{\"errors\":[{\"description\":\"\",\"fields\":[{\"enabled\":true,\"id\":\"0000019b-0000-4000-8000-000000000000\",\"name\":\"message\",\"value\":\"invalid\"}],\"id\":\"0000019a-0000-4000-8000-000000000000\",\"name\":\"입력 오류\",\"status\":\"399\"},{\"description\":\"\",\"fields\":[{\"enabled\":true,\"id\":\"0000019d-0000-4000-8000-000000000000\",\"name\":\"message\",\"value\":\"another\"}],\"id\":\"0000019c-0000-4000-8000-000000000000\",\"name\":\"다른 입력 오류\",\"status\":\"399\"}],\"success\":[{\"description\":\"\",\"id\":\"00000190-0000-4000-8000-000000000000\",\"name\":\"$\",\"parentId\":null,\"required\":false,\"type\":\"object\"},{\"description\":\"\",\"id\":\"00000191-0000-4000-8000-000000000000\",\"name\":\"count\",\"parentId\":\"00000190-0000-4000-8000-000000000000\",\"required\":false,\"type\":\"number\"},{\"description\":\"\",\"id\":\"00000192-0000-4000-8000-000000000000\",\"name\":\"detail\",\"parentId\":\"00000190-0000-4000-8000-000000000000\",\"required\":false,\"type\":\"object\"},{\"description\":\"\",\"id\":\"00000193-0000-4000-8000-000000000000\",\"name\":\"name\",\"parentId\":\"00000192-0000-4000-8000-000000000000\",\"required\":false,\"type\":\"string\"}]},\"url\":\"{{baseUrl}}/robots/{{robotId}}\"},\"payloadVersion\":1,\"selectedPreset\":{\"id\":\"000000c8-0000-4000-8000-000000000000\",\"name\":\"입력 세트 1\",\"values\":{\"body\":{\"enabled\":{\"00000083-0000-4000-8000-000000000000\":false},\"fields\":{\"0000006f-0000-4000-8000-000000000000\":\"0\",\"00000070-0000-4000-8000-000000000000\":\"false\",\"00000071-0000-4000-8000-000000000000\":\"\",\"00000072-0000-4000-8000-000000000000\":\"[\\\"A\\\", \\\"한글\\\"]\",\"00000074-0000-4000-8000-000000000000\":\"배송 로봇\",\"00000076-0000-4000-8000-000000000000\":\"다른 객체의 같은 키\",\"00000077-0000-4000-8000-000000000000\":\"\",\"0000007a-0000-4000-8000-000000000000\":\"1\",\"0000007c-0000-4000-8000-000000000000\":\"0\",\"0000007d-0000-4000-8000-000000000000\":\"false\",\"0000007e-0000-4000-8000-000000000000\":\"\",\"00000080-0000-4000-8000-000000000000\":\"[0,1]\",\"00000081-0000-4000-8000-000000000000\":\"[false,true]\",\"00000082-0000-4000-8000-000000000000\":\"\",\"00000083-0000-4000-8000-000000000000\":\"invalid\"}},\"headers\":{\"00000069-0000-4000-8000-000000000000\":{\"enabled\":true,\"value\":\"first\"},\"0000006a-0000-4000-8000-000000000000\":{\"enabled\":true,\"value\":\"second\"},\"0000006b-0000-4000-8000-000000000000\":{\"enabled\":true,\"value\":\"Bearer {{accessToken}}\"},\"0000006c-0000-4000-8000-000000000000\":{\"enabled\":true,\"secretRef\":\"00000018-0000-4000-8000-000000000000\"}},\"multipart\":{},\"path\":{\"00000064-0000-4000-8000-000000000000\":{\"enabled\":true,\"value\":\"robot-001\"}},\"query\":{\"00000065-0000-4000-8000-000000000000\":{\"enabled\":true,\"value\":\"[0, 2, 3]\"},\"00000066-0000-4000-8000-000000000000\":{\"enabled\":true,\"value\":\"[4, 5]\"},\"00000067-0000-4000-8000-000000000000\":{\"enabled\":true,\"value\":\"false\"},\"00000068-0000-4000-8000-000000000000\":{\"enabled\":true,\"value\":\"한글 & test\"}}}}}', 7715)"
+  ],
+  "local": {
+    "localFolderId": "ad47fd5f-10ff-47ff-9c19-90b6a4cd04f8",
+    "workspaceId": "00000001-0000-4000-8000-000000000000"
+  },
+  "preferences": {
+    "payloadVersion": 1,
+    "selectedEnvironmentId": "00000014-0000-4000-8000-000000000000",
+    "openTabs": [
+      {
+        "apiId": "0000000b-0000-4000-8000-000000000000",
+        "selectedPresetId": null
+      },
+      {
+        "apiId": "0000000a-0000-4000-8000-000000000000",
+        "selectedPresetId": "000000c8-0000-4000-8000-000000000000"
+      }
+    ],
+    "activeApiId": "0000000a-0000-4000-8000-000000000000",
+    "editorViews": [
+      {
+        "apiId": "0000000a-0000-4000-8000-000000000000",
+        "bodyView": "json"
+      }
+    ]
+  },
+  "history": {
+    "payloadVersion": 1,
+    "common": {
+      "method": "PATCH",
+      "url": "{{baseUrl}}/robots/{{robotId}}",
+      "request": {
+        "path": [
+          {
+            "id": "00000064-0000-4000-8000-000000000000",
+            "name": "robotId",
+            "type": "string",
+            "required": true,
+            "description": ""
+          }
+        ],
+        "query": [
+          {
+            "id": "00000065-0000-4000-8000-000000000000",
+            "name": "ids",
+            "type": "number array",
+            "required": true,
+            "description": "",
+            "arrayFormat": "repeat"
+          },
+          {
+            "id": "00000066-0000-4000-8000-000000000000",
+            "name": "ids",
+            "type": "number array",
+            "required": false,
+            "description": "",
+            "arrayFormat": "comma"
+          },
+          {
+            "id": "00000067-0000-4000-8000-000000000000",
+            "name": "active",
+            "type": "boolean",
+            "required": false,
+            "description": "",
+            "arrayFormat": "repeat"
+          },
+          {
+            "id": "00000068-0000-4000-8000-000000000000",
+            "name": "label",
+            "type": "string",
+            "required": false,
+            "description": "",
+            "arrayFormat": "repeat"
+          }
+        ],
+        "headers": [
+          {
+            "id": "00000069-0000-4000-8000-000000000000",
+            "name": "X-Tag",
+            "type": "string",
+            "required": false,
+            "description": ""
+          },
+          {
+            "id": "0000006a-0000-4000-8000-000000000000",
+            "name": "X-Tag",
+            "type": "string",
+            "required": false,
+            "description": ""
+          },
+          {
+            "id": "0000006b-0000-4000-8000-000000000000",
+            "name": "Authorization",
+            "type": "string",
+            "required": false,
+            "description": ""
+          },
+          {
+            "id": "0000006c-0000-4000-8000-000000000000",
+            "name": "X-Key",
+            "type": "string",
+            "required": false,
+            "description": ""
+          }
+        ],
+        "body": {
+          "format": "json",
+          "json": [
+            {
+              "id": "0000006e-0000-4000-8000-000000000000",
+              "name": "$",
+              "type": "object",
+              "required": false,
+              "description": "",
+              "parentId": null
+            },
+            {
+              "id": "0000006f-0000-4000-8000-000000000000",
+              "name": "count",
+              "type": "number",
+              "required": true,
+              "description": "",
+              "parentId": "0000006e-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "00000070-0000-4000-8000-000000000000",
+              "name": "enabled",
+              "type": "boolean",
+              "required": true,
+              "description": "",
+              "parentId": "0000006e-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "00000071-0000-4000-8000-000000000000",
+              "name": "note",
+              "type": "string",
+              "required": false,
+              "description": "",
+              "parentId": "0000006e-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "00000072-0000-4000-8000-000000000000",
+              "name": "tags",
+              "type": "string array",
+              "required": false,
+              "description": "",
+              "parentId": "0000006e-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "00000073-0000-4000-8000-000000000000",
+              "name": "robot",
+              "type": "object",
+              "required": false,
+              "description": "",
+              "parentId": "0000006e-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "00000074-0000-4000-8000-000000000000",
+              "name": "same",
+              "type": "string",
+              "required": false,
+              "description": "",
+              "parentId": "00000073-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "00000075-0000-4000-8000-000000000000",
+              "name": "other",
+              "type": "object",
+              "required": false,
+              "description": "",
+              "parentId": "0000006e-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "00000076-0000-4000-8000-000000000000",
+              "name": "same",
+              "type": "string",
+              "required": false,
+              "description": "",
+              "parentId": "00000075-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "00000077-0000-4000-8000-000000000000",
+              "name": "nothing",
+              "type": "null",
+              "required": false,
+              "description": "",
+              "parentId": "0000006e-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "00000078-0000-4000-8000-000000000000",
+              "name": "events",
+              "type": "object array",
+              "required": false,
+              "description": "",
+              "parentId": "0000006e-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "00000079-0000-4000-8000-000000000000",
+              "name": "0",
+              "type": "object",
+              "required": false,
+              "description": "",
+              "parentId": "00000078-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "0000007a-0000-4000-8000-000000000000",
+              "name": "id",
+              "type": "number",
+              "required": false,
+              "description": "",
+              "parentId": "00000079-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "0000007b-0000-4000-8000-000000000000",
+              "name": "mixed",
+              "type": "array",
+              "required": false,
+              "description": "",
+              "parentId": "0000006e-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "0000007c-0000-4000-8000-000000000000",
+              "name": "0",
+              "type": "number",
+              "required": false,
+              "description": "",
+              "parentId": "0000007b-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "0000007d-0000-4000-8000-000000000000",
+              "name": "1",
+              "type": "boolean",
+              "required": false,
+              "description": "",
+              "parentId": "0000007b-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "0000007e-0000-4000-8000-000000000000",
+              "name": "2",
+              "type": "null",
+              "required": false,
+              "description": "",
+              "parentId": "0000007b-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "0000007f-0000-4000-8000-000000000000",
+              "name": "empty",
+              "type": "array",
+              "required": false,
+              "description": "",
+              "parentId": "0000006e-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "00000080-0000-4000-8000-000000000000",
+              "name": "numbers",
+              "type": "number array",
+              "required": false,
+              "description": "",
+              "parentId": "0000006e-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "00000081-0000-4000-8000-000000000000",
+              "name": "flags",
+              "type": "boolean array",
+              "required": false,
+              "description": "",
+              "parentId": "0000006e-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "00000082-0000-4000-8000-000000000000",
+              "name": "optional",
+              "type": "number",
+              "required": false,
+              "description": "",
+              "parentId": "0000006e-0000-4000-8000-000000000000"
+            },
+            {
+              "id": "00000083-0000-4000-8000-000000000000",
+              "name": "excluded",
+              "type": "number",
+              "required": true,
+              "description": "",
+              "parentId": "0000006e-0000-4000-8000-000000000000"
+            }
+          ],
+          "multipart": []
+        }
+      },
+      "response": {
+        "success": [
+          {
+            "id": "00000190-0000-4000-8000-000000000000",
+            "name": "$",
+            "type": "object",
+            "required": false,
+            "description": "",
+            "parentId": null
+          },
+          {
+            "id": "00000191-0000-4000-8000-000000000000",
+            "name": "count",
+            "type": "number",
+            "required": false,
+            "description": "",
+            "parentId": "00000190-0000-4000-8000-000000000000"
+          },
+          {
+            "id": "00000192-0000-4000-8000-000000000000",
+            "name": "detail",
+            "type": "object",
+            "required": false,
+            "description": "",
+            "parentId": "00000190-0000-4000-8000-000000000000"
+          },
+          {
+            "id": "00000193-0000-4000-8000-000000000000",
+            "name": "name",
+            "type": "string",
+            "required": false,
+            "description": "",
+            "parentId": "00000192-0000-4000-8000-000000000000"
+          }
+        ],
+        "errors": [
+          {
+            "id": "0000019a-0000-4000-8000-000000000000",
+            "name": "입력 오류",
+            "status": "399",
+            "description": "",
+            "fields": [
+              {
+                "id": "0000019b-0000-4000-8000-000000000000",
+                "name": "message",
+                "enabled": true,
+                "value": "invalid"
+              }
+            ]
+          },
+          {
+            "id": "0000019c-0000-4000-8000-000000000000",
+            "name": "다른 입력 오류",
+            "status": "399",
+            "description": "",
+            "fields": [
+              {
+                "id": "0000019d-0000-4000-8000-000000000000",
+                "name": "message",
+                "enabled": true,
+                "value": "another"
+              }
+            ]
+          }
+        ]
+      },
+      "documentation": {
+        "description": "로봇 정보 수정\n명세와 입력 세트를 공유합니다.",
+        "requestExample": "{\"count\":0,\"enabled\":false}",
+        "responseExample": "{\"count\":1}"
+      }
+    },
+    "selectedPreset": {
+      "id": "000000c8-0000-4000-8000-000000000000",
+      "name": "입력 세트 1",
+      "values": {
+        "path": {
+          "00000064-0000-4000-8000-000000000000": {
+            "enabled": true,
+            "value": "robot-001"
+          }
+        },
+        "query": {
+          "00000065-0000-4000-8000-000000000000": {
+            "enabled": true,
+            "value": "[0, 2, 3]"
+          },
+          "00000066-0000-4000-8000-000000000000": {
+            "enabled": true,
+            "value": "[4, 5]"
+          },
+          "00000067-0000-4000-8000-000000000000": {
+            "enabled": true,
+            "value": "false"
+          },
+          "00000068-0000-4000-8000-000000000000": {
+            "enabled": true,
+            "value": "한글 & test"
+          }
+        },
+        "headers": {
+          "00000069-0000-4000-8000-000000000000": {
+            "enabled": true,
+            "value": "first"
+          },
+          "0000006a-0000-4000-8000-000000000000": {
+            "enabled": true,
+            "value": "second"
+          },
+          "0000006b-0000-4000-8000-000000000000": {
+            "enabled": true,
+            "value": "Bearer {{accessToken}}"
+          },
+          "0000006c-0000-4000-8000-000000000000": {
+            "enabled": true,
+            "secretRef": "00000018-0000-4000-8000-000000000000"
+          }
+        },
+        "body": {
+          "fields": {
+            "0000006f-0000-4000-8000-000000000000": "0",
+            "00000070-0000-4000-8000-000000000000": "false",
+            "00000071-0000-4000-8000-000000000000": "",
+            "00000072-0000-4000-8000-000000000000": "[\"A\", \"한글\"]",
+            "00000074-0000-4000-8000-000000000000": "배송 로봇",
+            "00000076-0000-4000-8000-000000000000": "다른 객체의 같은 키",
+            "00000077-0000-4000-8000-000000000000": "",
+            "0000007a-0000-4000-8000-000000000000": "1",
+            "0000007c-0000-4000-8000-000000000000": "0",
+            "0000007d-0000-4000-8000-000000000000": "false",
+            "0000007e-0000-4000-8000-000000000000": "",
+            "00000080-0000-4000-8000-000000000000": "[0,1]",
+            "00000081-0000-4000-8000-000000000000": "[false,true]",
+            "00000082-0000-4000-8000-000000000000": "",
+            "00000083-0000-4000-8000-000000000000": "invalid"
+          },
+          "enabled": {
+            "00000083-0000-4000-8000-000000000000": false
+          }
+        },
+        "multipart": {}
+      }
+    }
+  },
+  "historyId": "e4f75a2d-c5d3-486d-a151-f50b270530c1"
+}

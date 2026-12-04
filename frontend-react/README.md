@@ -32,7 +32,8 @@ Windows PowerShell에서 실행 정책 때문에 `npm`이 차단되면 `npm.cmd`
 | `npm run desktop:test` | Electron 코드 컴파일 후 IPC 호출자·입력 보안 테스트 |
 | `npm run desktop:sqlite-test` | 개발 Electron에서 임시 SQLite DB 저장·재실행 검증 |
 | `npm run desktop:sqlite-test:packaged` | 패키징 앱의 ASAR 내부 SQLite Worker 검증 |
-| `npm run desktop:package` | 전체 빌드 후 Windows x64 실행 폴더 생성 |
+| `npm run desktop:compat-test` | 이전 버전 SQLite 데이터의 읽기·수정·재열기 호환성 검증 |
+| `npm run desktop:package` | 전체 빌드와 저장소 호환성 검사 통과 후 Windows x64 실행 폴더 생성 |
 
 린트는 타사 배포 파일 `src/lib/xlsx/XLSX.min.js` 한 파일을 제외하며, 직접 작성한 Excel 모듈과 나머지 프로젝트 코드는 검사합니다.
 
@@ -44,7 +45,7 @@ Windows PowerShell에서 실행 정책 때문에 `npm`이 차단되면 `npm.cmd`
 
 `npm.cmd run desktop:package` 결과는 `out/APIDOC-win32-x64/APIDOC.exe`입니다. 패키징 전에는 이 폴더에서 실행 중인 앱을 종료해야 파일 점유 오류를 피할 수 있습니다. 이 폴더 전체가 있어야 실행할 수 있습니다. 설치 프로그램·서명·자동 업데이트는 후속 범위입니다. 배포본은 내장 화면을 `apidoc://app/`에서 로드하며 Vite 서버나 사용자 Node 설치가 필요하지 않습니다.
 
-개발용 개인 데이터 경로는 `%APPDATA%/APIDOC Development`, 패키징 앱은 Electron의 `userData` 경로를 사용합니다. 현재는 DB·초안 영구 저장을 연결하지 않았습니다. 앱을 다시 실행하면 샘플 상태로 시작합니다.
+개발용 개인 데이터 경로는 `%APPDATA%/APIDOC Development`, 패키징 앱은 Electron의 `userData` 경로를 사용합니다. 앱을 다시 실행해 같은 작업 폴더를 열면 SQLite에 기록된 탭 설정과 저장 이력을 사용할 수 있습니다. 미저장 편집은 현재 앱 세션에서 유지됩니다. 이전 버전 데이터의 검증 범위는 [개인 저장소 설계](../doc/personal-storage-design.md#이전-버전-호환성-검증)를 참고하세요.
 
 같은 프로필의 앱을 중복 실행하면 기존 창을 활성화합니다. 종료 시 숨겨진 공간의 API 편집·열린 폼의 미저장 내용·실행 중인 요청을 확인합니다. 취소가 기본 선택이며 취소하면 편집을 유지합니다. 브라우저 개발 화면에서도 새로고침·창 닫기 전에 미저장 상태를 확인합니다.
 

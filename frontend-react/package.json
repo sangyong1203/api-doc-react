@@ -20,7 +20,8 @@
     "desktop:sqlite-test": "npm run desktop:build && node electron/sqlite-smoke.mjs development",
     "desktop:sqlite-test:packaged": "node electron/sqlite-smoke.mjs packaged",
     "desktop:dev": "npm run desktop:build && node electron/dev.mjs",
-    "desktop:package": "npm run build && npm run desktop:build && electron-forge package --platform=win32 --arch=x64"
+    "desktop:compat-test": "npm run desktop:build && node --test electron/personal-storage-compat.test.mjs",
+    "desktop:package": "npm run build && npm run desktop:compat-test && electron-forge package --platform=win32 --arch=x64"
   },
   "dependencies": {
     "@codemirror/lang-json": "6.0.2",

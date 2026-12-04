@@ -154,6 +154,12 @@ v1 본문은 `{payloadVersion, common, selectedPreset: {id, name, values}}`다. 
 
 프로세스 중단 후에는 SQLite의 저널 복구 결과와 버전을 재검사한다. 버전 숫자만 올리거나 일부 migration을 성공 처리하지 않는다. 자동 버전 낮추기·빈 DB로 재생성은 금지한다.
 
+### 이전 버전 호환성 검증
+
+- 저장 테이블·JSON 필드·기본값·참조 의미를 바꿀 때 기존 DB와 JSON을 읽을 수 있는지 확인한다. 기존 형식을 읽는 규칙을 유지하거나 필요한 데이터 변환과 회귀 검증을 같은 변경에 추가한다.
+- [v1 기준 DB](../frontend-react/electron/personal-storage-v1.fixture.json)는 APIDOC 0.1.0(`b61edb2`)에서 합성 설정과 이력을 저장한 뒤 추출한 SQL 사본이다. 대응하는 [v1 공유 샘플](storage-v1.samples.json)의 `main` 데이터는 테스트에서 해시를 검사한다. 지원하는 이전 버전의 기준을 유지하고 새 포맷 샘플은 별도로 추가한다.
+- `frontend-react`에서 `npm run desktop:compat-test`로 검증한다. 테스트는 이전 DB를 현재 Worker와 작업 공간 서비스로 열고 설정·이력과 API·세트의 연결, 설정 수정 후 DB 재열기, SQLite 무결성·외래 키와 공유 파일 원문 보존을 확인한다. Windows 실행 폴더 패키징은 이 검사를 통과해야 한다.
+
 ## 8. 백업·내보내기·복구
 
 - 백업은 Worker 큐를 정지한 상태에서 내장 `sqlite.backup()`으로 새 임시 목적지에 생성한다. 성공 후 읽기 전용 연결에서 무결성·외래 키·앱 식별·버전을 검증하고 최종 백업 이름으로 확정한다. 기존 백업을 덮어쓰지 않는다.
