@@ -26,7 +26,7 @@
 
 ## 08.04 팀 공유 시나리오 검증
 
-상태: **진행 중**
+상태: **완료**
 
-- 현재: macOS Electron에서 독립 복제본의 Git 변경을 pull한 후 감지·반영하는 구간을 확인했다.
-- 남은 작업: 서로 다른 작업 폴더에서 clone·앱 수정·외부 push/pull·재열기 전체 흐름 검증.
+- 현재: 외부 Git 도구로 공유 JSON을 교환하며, 앱에서 외부 변경을 감지하고 사용자 선택으로 반영한다.
+- 검증: macOS Electron [화면 검사](../../frontend-react/electron/workspace-smoke.mjs)에서 임시 로컬 Git 원격과 두 작업 폴더를 사용했다. clone 후 앱 편집·저장, 해당 API 파일만 변경, 외부 push/pull, 앱 반영·재열기와 두 폴더의 파일 일치를 확인했다.
