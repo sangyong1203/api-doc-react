@@ -117,8 +117,11 @@ SQLite 연결·경로·SQL은 Main/DB Worker 내부에 둔다. Renderer는 작�
 | `personal.history` / `personal:history` | handle·API ID·이전 페이지 마지막 ID 또는 null·개수 | 저장 이력 요약 목록과 다음 조회 ID |
 | `personal.historyEntry` / `personal:history-entry` | handle·API ID·이력 ID | 이력 요약과 복원용 JSON |
 | `personal.environmentSelection` / `personal:environment-selection` | handle·선택 환경 ID(선택 사항, null 허용) | 개인 설정에 기록된 선택 환경 ID 또는 미설정 |
+| `personal.editorPreferences` / `personal:editor-preferences` | handle·편집기 설정(선택 사항) | 열린 API 탭 순서·활성 API·탭별 선택 세트와 본문 보기 또는 null |
 
 이력 조회는 현재 파일의 API 존재 여부를 검증하고 DB 조회 범위를 현재 폴더·작업 공간·API로 한정한다. 환경 선택은 ID가 생략되면 읽기, ID 또는 null을 보내면 갱신이다. Main은 새 환경 ID가 현재 작업 폴더에 속하는지 확인하고 개인 설정의 선택 ID만 갱신한다.
+
+편집기 설정은 설정이 생략되면 읽고, 설정을 보내면 현재 작업 폴더에 속하는 API와 세트만 저장한다. 환경 선택과 편집기 설정의 쓰기 요청은 직렬 처리한다. 화면은 같은 폴더를 다시 열 때 저장된 탭을 현재 공유 파일과 대조해 복원한다.
 
 - 개인 설정은 앱 전역과 작업 공간별 scope를 구분한다. Main이 핸들로 localFolderId·workspaceId를 결정하며 Renderer가 임의 DB 키를 지정하지 않는다.
 - API 명세·문서 초안과 세트 값 초안은 `DraftTarget`으로 구분한다. 편집 세션별로 격리하고 서로의 초안을 자동으로 덮어쓰지 않는다. 재실행 시 drafts로 이전 편집 세션의 복구 후보를 조회한 뒤 필요한 초안을 읽는다. 요약 목록에는 실제 입력값을 포함하지 않는다.

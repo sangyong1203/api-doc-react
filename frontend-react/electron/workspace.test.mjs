@@ -247,6 +247,38 @@ test('컬렉션과 폴더의 추가·수정·순서·이동 및 하위 API 삭�
   assert.ok(JSON.parse(deleted.workspace.json).collections.every(item => item.id !== source.id))
 })
 
+test('탭·본문 보기와 환경 선택은 같은 개인 레코드에 보존되고 DB 재열기 후 복원된다', async t => {
+  const f = await saveFixture(t)
+  const { handle } = f.opened.connection
+  const [first, second] = f.opened.snapshot.apis.map(document => JSON.parse(document.json))
+  const selectedId = f.opened.snapshot.environments[0].id
+  const settings = {
+    openTabs: [{ apiId: second.id, selectedPresetId: first.defaultPresetId }, { apiId: first.id, selectedPresetId: first.defaultPresetId }],
+    activeApiId: first.id,
+    editorViews: [{ apiId: first.id, bodyView: 'json' }],
+  }
+  const expected = { ...settings, openTabs: [{ ...settings.openTabs[0], selectedPresetId: null }, settings.openTabs[1]] }
+  assert.equal(await f.service.editorPreferences(f.owner, { handle }), null)
+  await assert.rejects(f.service.editorPreferences({ ...f.owner, frame: {} }, { handle, settings }), code('WORKSPACE_NOT_OPEN'))
+  assert.deepEqual(await Promise.all([
+    f.service.environmentSelection(f.owner, { handle, selectedId }),
+    f.service.editorPreferences(f.owner, { handle, settings }),
+  ]), [{ selectedId }, expected])
+  assert.equal((await f.service.snapshot(f.owner, { handle })).revision, f.opened.snapshot.revision)
+  await f.database.close()
+
+  const database = await openPersonalDatabase({ userData: path.join(f.directory, 'save-profile'), appVersion: '0.1.0' })
+  try {
+    const service = new WorkspaceService(database, async () => f.selected, () => true)
+    const reopened = await service.open(f.owner, { source: 'dialog' })
+    const payload = { handle: reopened.connection.handle }
+    assert.deepEqual(await service.editorPreferences(f.owner, payload), expected)
+    assert.deepEqual(await service.environmentSelection(f.owner, payload), { selectedId })
+  } finally {
+    await database.close()
+  }
+})
+
 test('환경 선택은 개인 설정에만 저장하며 환경의 선언된 비밀 참조를 리터럴로 바꾸지 못한다', async t => {
   const f = await saveFixture(t)
   const { handle, localFolderId, workspaceId } = f.opened.connection

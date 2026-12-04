@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import type { CommitStatus, CommittedWorkspace, DesktopDataApi, DesktopResult, WorkspaceCommit, WorkspaceConnection, WorkspaceSelection } from '../src/types/desktopData.js'
+import type { CommitStatus, CommittedWorkspace, DesktopDataApi, DesktopResult, EditorPreferences, SharedApi, WorkspaceCommit, WorkspaceConnection, WorkspaceSelection } from '../src/types/desktopData.js'
 import { managedApi } from '../src/types/desktopData.js'
 import type { PersonalDatabase } from './personal-database.cjs'
-import { object, text, uuid } from './personal-data-validation.cjs'
+import { object, text, uuid, validatePreferences } from './personal-data-validation.cjs'
 import { createWorkspaceFiles, readWorkspaceSnapshot, selectWorkspaceRoot } from './workspace-files.cjs'
 import type { WorkspaceRoot } from './workspace-files.cjs'
 import { validateApiEdit, WorkspaceError } from './workspace-format.cjs'
@@ -42,6 +42,7 @@ export class WorkspaceService {
   private readonly connections = new Map<string, Connection>()
   private readonly selecting = new Set<number>()
   private readonly writes = new Set<Promise<unknown>>()
+  private preferencesQueue: Promise<unknown> = Promise.resolve()
   private readonly runningHttp = new Map<number, { handle: unknown; executionId: unknown; controller: AbortController }>()
   private readonly savingResponses = new Set<number>()
   private readonly binaryResponses = new Map<string, { handle: string; bytes: Buffer; filename: string }>()
@@ -239,22 +240,67 @@ export class WorkspaceService {
         const snapshot = await this.snapshot(owner, { handle: data.handle })
         if (!snapshot.environments.some(item => item.id === selectedId)) { throw new WorkspaceError('INVALID_REQUEST') }
       }
-      const task = (async () => {
+      return this.queuePreferences(async () => {
         const previous = await this.database.personal.preferences({ scope })
         this.connection(owner, data.handle)
         const settings = previous ? JSON.parse(previous.json) : { payloadVersion: 1 }
         await this.database.personal.savePreferences({ scope, expectedRevision: previous?.revision ?? null,
           json: JSON.stringify({ ...settings, selectedEnvironmentId: selectedId }) })
         return { selectedId }
-      })()
-      this.writes.add(task)
-      try { return await task } finally { this.writes.delete(task) }
+      })
     }
     const previous = await this.database.personal.preferences({ scope })
     this.connection(owner, data.handle)
     const selectedId = previous ? JSON.parse(previous.json).selectedEnvironmentId : undefined
     return selectedId === undefined ? {} : { selectedId }
   }
+  private queuePreferences<T>(write: () => Promise<T>): Promise<T> {
+    // 환경 선택과 탭 설정의 읽기·쓰기를 직렬화해 같은 레코드에서 한쪽 변경이 유실되지 않게 합니다.
+    const task = this.preferencesQueue.then(write)
+    this.preferencesQueue = task.catch(() => {})
+    this.writes.add(task)
+    void task.finally(() => this.writes.delete(task)).catch(() => {})
+    return task
+  }
+
+  async editorPreferences(owner: WorkspaceOwner, input: unknown): Promise<EditorPreferences | null> {
+    const data = object(input, ['handle', 'settings'], ['handle'])
+    const { localFolderId, workspaceId } = this.connection(owner, data.handle).connection
+    const scope = { kind: 'workspace' as const, localFolderId, workspaceId }
+    if (!Object.hasOwn(data, 'settings')) {
+      const previous = await this.database.personal.preferences({ scope })
+      this.connection(owner, data.handle)
+      const settings = previous ? JSON.parse(previous.json) : null
+      if (!settings?.openTabs) { return null }
+      return { openTabs: settings.openTabs, activeApiId: settings.activeApiId ?? null, editorViews: settings.editorViews ?? [] }
+    }
+
+    const settings = object(data.settings, ['openTabs', 'activeApiId', 'editorViews'])
+    const editor = JSON.parse(validatePreferences(JSON.stringify({ payloadVersion: 1, ...settings }), 'workspace')) as EditorPreferences
+    return this.queuePreferences(async () => {
+      const snapshot = await this.snapshot(owner, { handle: data.handle })
+      const apis = new Map(snapshot.apis.map(document => {
+        const api = JSON.parse(document.json) as SharedApi
+        return [api.id, api.presets]
+      }))
+      const openTabs = editor.openTabs.filter(tab => apis.has(tab.apiId)).map(tab => ({
+        apiId: tab.apiId,
+        selectedPresetId: apis.get(tab.apiId)?.some(preset => preset.id === tab.selectedPresetId) ? tab.selectedPresetId : null,
+      }))
+      const openIds = new Set(openTabs.map(tab => tab.apiId))
+      const saved = {
+        openTabs,
+        activeApiId: editor.activeApiId && openIds.has(editor.activeApiId) ? editor.activeApiId : null,
+        editorViews: editor.editorViews.filter(view => openIds.has(view.apiId)),
+      }
+      const previous = await this.database.personal.preferences({ scope })
+      this.connection(owner, data.handle)
+      await this.database.personal.savePreferences({ scope, expectedRevision: previous?.revision ?? null,
+        json: JSON.stringify({ ...(previous ? JSON.parse(previous.json) : { payloadVersion: 1 }), ...saved }) })
+      return saved
+    })
+  }
+
   /** 종료 승인이 난 뒤 새 IPC를 막고, 파일 쓰기와 뒤따르는 개인 이력 처리가 끝날 때까지 기다립니다. */
   async drain(): Promise<void> { await Promise.allSettled([...this.writes]) }
   commit(owner: WorkspaceOwner, input: unknown): Promise<CommittedWorkspace> {

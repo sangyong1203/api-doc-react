@@ -5,7 +5,7 @@ export type AppCloseState = { dirty: boolean; running: boolean }
 export type DesktopBridge = {
   saveApiDocument: (request: DesktopRequest<{ name: string; bytes: Uint8Array }>) => Promise<DesktopResult<HttpSaveStatus>>
   workspace: Pick<DesktopDataApi['workspace'], 'open' | 'create' | 'snapshot' | 'release' | 'commit' | 'commitStatus'>
-  personal: Pick<DesktopDataApi['personal'], 'history' | 'historyEntry' | 'environmentSelection'>
+  personal: Pick<DesktopDataApi['personal'], 'history' | 'historyEntry' | 'environmentSelection' | 'editorPreferences'>
   http: {
     execute: (request: DesktopRequest<ExecuteHttp>) => Promise<DesktopResult<HttpResponse>>
     cancel: (request: DesktopRequest<Pick<ExecuteHttp, 'handle' | 'executionId'>>) => Promise<DesktopResult<boolean>>

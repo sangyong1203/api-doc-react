@@ -162,6 +162,12 @@ export type PersonalRecord = {
 export type SaveHistorySummary = { id: EntityId; apiId: EntityId; savedAt: string; presetName: string; method: string; url: string }
 
 /** 후속 기능의 명세용 타입입니다. 구현·검증된 메서드만 DesktopBridge에 연결합니다. */
+export type EditorPreferences = {
+  openTabs: { apiId: EntityId; selectedPresetId: EntityId | null }[]
+  activeApiId: EntityId | null
+  editorViews: { apiId: EntityId; bodyView: 'fields' | 'json' }[]
+}
+
 export type DesktopDataApi = {
   workspace: {
     open: (request: DesktopRequest<OpenWorkspace>) => Promise<DesktopResult<WorkspaceSelection>>
@@ -173,6 +179,7 @@ export type DesktopDataApi = {
     release: (request: DesktopRequest<{ handle: WorkspaceHandle }>) => Promise<DesktopResult<null>>
   }
   personal: {
+    editorPreferences: (request: DesktopRequest<{ handle: WorkspaceHandle; settings?: EditorPreferences }>) => Promise<DesktopResult<EditorPreferences | null>>
     environmentSelection: (request: DesktopRequest<{ handle: WorkspaceHandle; selectedId?: EntityId | null }>) => Promise<DesktopResult<{ selectedId?: EntityId | null }>>
     preferences: (request: DesktopRequest<{ scope: PersonalScope }>) => Promise<DesktopResult<PersonalRecord | null>>
     savePreferences: (request: DesktopRequest<{ scope: PersonalScope; expectedRevision: number | null; json: string }>) => Promise<DesktopResult<PersonalRecord>>

@@ -13,7 +13,7 @@ import { Tabs, TabsContent } from '@/components/ui/tabs'
 import { CollectionSidebar } from '@/features/collections/components/CollectionSidebar'
 import { CollectionEditDialog } from '@/features/collections/components/CollectionEditDialog'
 import type { CollectionDeleteTarget, CollectionDialogTarget, CollectionFormValues } from '@/features/collections/types'
-import { createMultipartParts, importBody, validateRequest, withDefaultBodyView } from '@/features/api-editor/requestSchema'
+import { createMultipartParts, importBody, serializeBody, validateRequest, withDefaultBodyView } from '@/features/api-editor/requestSchema'
 import { prepareRequest } from '@/features/api-editor/requestVariables'
 import { RequestEditor } from '@/features/api-editor/components/RequestEditor'
 import { RequestToolbar } from '@/features/api-editor/components/RequestToolbar'
@@ -28,7 +28,7 @@ import { createSampleResponse, SAMPLE_COLLECTIONS, SAMPLE_FOLDERS, SAMPLE_REQUES
 import type { RequestField, SampleRequest, Workspace, WorkspaceTab } from '@/features/workspace/types'
 import '@/styles/workspace.css'
 import { decodeFolderWorkspace, decodeHistoryRequest, encodeApiEdit } from '@/features/workspace/storageModel'
-import { managedApi, type CommittedWorkspace, type PutDocument, type SaveHistorySummary, type SharedApi, type WorkspaceCommit, type WorkspaceSnapshot } from '@/types/desktopData'
+import { managedApi, type CommittedWorkspace, type EditorPreferences, type PutDocument, type SaveHistorySummary, type SharedApi, type WorkspaceCommit, type WorkspaceSnapshot } from '@/types/desktopData'
 import type { FolderWorkspace } from '@/features/workspace/storageModel'
 import type { CreateWorkspaceResult } from '@/features/workspace/types'
 import { Badge } from '@/components/ui/badge'
@@ -51,7 +51,7 @@ function copyActiveFields(fields: RequestField[]): Array<Pick<RequestField, 'nam
 
 const INITIAL_WORKSPACE: Workspace = { id: 'robot-workspace', name: 'Robot workspace' }
 
-type SessionWorkspace = Workspace & { loaded?: FolderWorkspace }
+type SessionWorkspace = Workspace & { loaded?: FolderWorkspace; editorPreferences?: EditorPreferences }
 type TreeFolder = { id: string; name: string; apiIds: string[] }
 type TreeCollection = TreeFolder & { folders: TreeFolder[] }
 
@@ -94,7 +94,12 @@ export function WorkspacePage() {
       } else {
         try {
           const loaded = decodeFolderWorkspace(connection, snapshot)
-          setWorkspaces(current => [...current, { ...loaded.workspace, loaded }])
+          const editor = await window.apidocDesktop?.personal.editorPreferences({
+            requestId: crypto.randomUUID(), payload: { handle: connection.handle },
+          })
+          if (editor && !editor.ok) { setFolderError(editor.error.message) }
+          setWorkspaces(current => [...current, { ...loaded.workspace, loaded,
+            editorPreferences: editor?.ok ? editor.data ?? undefined : undefined }])
           setSelectedId(loaded.workspace.id)
         } catch {
           await desktop.release({ requestId: crypto.randomUUID(), payload: { handle: connection.handle } })
@@ -131,7 +136,7 @@ export function WorkspacePage() {
         <div className="workspace-session" key={workspace.id} hidden={workspace.id !== selectedId}>
           <WorkspaceSession workspace={workspace} workspaces={workspaces} visible={workspace.id === selectedId} onSelect={setSelectedId} onCreate={createWorkspace} onOpen={() => { void openWorkspace() }} native={native} busy={busy} folderError={folderError} onSnapshot={(snapshot, refreshed) => setWorkspaces(current => current.map(item => {
             if (item.id !== workspace.id || !item.loaded) { return item }
-            return refreshed ? { ...refreshed.workspace, loaded: refreshed } : { ...item, loaded: { ...item.loaded, snapshot } }
+            return refreshed ? { ...item, ...refreshed.workspace, loaded: refreshed } : { ...item, loaded: { ...item.loaded, snapshot } }
           }))} />
         </div>
       ))}
@@ -190,8 +195,34 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
   } | null>(null)
   const [editTarget, setEditTarget] = useState<CollectionDialogTarget | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<CollectionDeleteTarget | null>(null)
-  const [tabs, setTabs] = useState<WorkspaceTab[]>(() => initialRequests[0] ? [createTab(initialRequests[0], loaded?.presetsByApi[initialRequests[0].id]?.find(p => p.id === loaded.defaultPresets[initialRequests[0].id]))] : [])
-  const [activeId, setActiveId] = useState<string | null>(initialRequests[0]?.id ?? null)
+  const [tabs, setTabs] = useState<WorkspaceTab[]>(() => {
+    const settings = workspace.editorPreferences
+    if (!loaded || !settings) {
+      const first = initialRequests[0]
+      return first ? [createTab(first, loaded?.presetsByApi[first.id]?.find(p => p.id === loaded.defaultPresets[first.id]))] : []
+    }
+    return settings.openTabs.flatMap(({ apiId, selectedPresetId }) => {
+      const request = loaded.requests.find(item => item.id === apiId)
+      if (!request) { return [] }
+      const presets = loaded.presetsByApi[apiId] ?? []
+      const preset = presets.find(item => item.id === selectedPresetId)
+        ?? presets.find(item => item.id === loaded.defaultPresets[apiId]) ?? presets[0]
+      const tab = createTab(request, preset)
+      const view = settings.editorViews.find(item => item.apiId === apiId)?.bodyView
+      if (view !== 'json' || tab.request.bodyFormat !== 'json' || tab.request.bodyView !== 'fields') { return [tab] }
+      try {
+        const body = serializeBody(tab.request.schema?.body ?? [], tab.request.bodyValues ?? {})
+        const restored = { ...tab.request, bodyView: view, body }
+        return [{ ...tab, request: restored, saved: restored }]
+      } catch {
+        return [tab]
+      }
+    })
+  })
+  const [activeId, setActiveId] = useState<string | null>(() => {
+    const savedId = workspace.editorPreferences?.activeApiId
+    return tabs.some(tab => tab.request.id === savedId) ? savedId ?? null : tabs[0]?.request.id ?? null
+  })
   const latestTabs = useRef(tabs)
   useLayoutEffect(() => { latestTabs.current = tabs }, [tabs])
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
@@ -227,6 +258,26 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
   }, [])
 
   const handle = loaded?.connection.handle
+  const [editorPreferencesError, setEditorPreferencesError] = useState<string | null>(null)
+  const editorSettings = JSON.stringify({
+    openTabs: tabs.slice(0, 200).map(tab => ({ apiId: tab.request.id, selectedPresetId: tab.selectedPresetId })),
+    activeApiId: activeId,
+    editorViews: tabs.slice(0, 200).flatMap(tab => tab.request.bodyView ? [{ apiId: tab.request.id, bodyView: tab.request.bodyView }] : []),
+  } satisfies EditorPreferences)
+  const lastEditorSettings = useRef(editorSettings)
+  useEffect(() => {
+    const personal = window.apidocDesktop?.personal
+    if (!handle || !personal || lastEditorSettings.current === editorSettings) { return }
+    lastEditorSettings.current = editorSettings
+    void personal.editorPreferences({
+      requestId: crypto.randomUUID(), payload: { handle, settings: JSON.parse(editorSettings) as EditorPreferences },
+    }).then(result => {
+      if (lastEditorSettings.current === editorSettings) {
+        setEditorPreferencesError(result.ok ? null : '탭 설정을 저장하지 못했습니다. 현재 편집은 유지됩니다.')
+      }
+    })
+  }, [editorSettings, handle])
+
   useEffect(() => {
     const desktop = window.apidocDesktop?.workspace
     if (!visible || !handle || !desktop) { return }
@@ -978,6 +1029,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
           onSave={loaded ? saveEnvironments : undefined} busy={busy || saving || applyingFiles || treePending || Boolean(pendingSaveId)} pending={treePending} />
       </header>
       <Separator />
+      {editorPreferencesError && <p className="workspace-preferences-error px-4 py-2 text-sm text-error" role="status">{editorPreferencesError}</p>}
       {folderError && <p className="workspace-folder-error px-4 py-2 text-sm text-error" role="alert">{folderError}</p>}
       {externalChange && <div className="workspace-external-change flex items-center gap-3 px-4 py-2 text-sm" role="status">
         <span>{externalError ?? (externalChange === 'changed' ? '작업 폴더의 파일이 외부에서 변경됐습니다.' : '작업 폴더의 파일을 확인할 수 없습니다. 파일 변경이 끝난 후 다시 시도해 주세요.')}</span>

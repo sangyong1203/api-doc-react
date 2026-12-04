@@ -46,7 +46,7 @@ function commitStatus(value: unknown): boolean {
     && errorCodes.has(String(value.error.code)) && typeof value.error.message === 'string' && value.error.message.length <= 512
 }
 /** 고정 채널만 호출하고 응답의 추적 ID·형식을 확인합니다. 네이티브 선택 대기에는 timeout을 두지 않습니다. */
-async function workspaceCall<T>(channel: 'workspace:open' | 'workspace:create' | 'workspace:snapshot' | 'workspace:release' | 'workspace:commit' | 'workspace:commit-status' | 'personal:history' | 'personal:history-entry' | 'personal:environment-selection' | 'http:execute' | 'http:cancel' | 'http:save-response' | 'document:save-xlsx', request: DesktopRequest<unknown>, validate: (value: unknown) => boolean): Promise<DesktopResult<T>> {
+async function workspaceCall<T>(channel: 'workspace:open' | 'workspace:create' | 'workspace:snapshot' | 'workspace:release' | 'workspace:commit' | 'workspace:commit-status' | 'personal:history' | 'personal:history-entry' | 'personal:environment-selection' | 'personal:editor-preferences' | 'http:execute' | 'http:cancel' | 'http:save-response' | 'document:save-xlsx', request: DesktopRequest<unknown>, validate: (value: unknown) => boolean): Promise<DesktopResult<T>> {
   const requestId = plain(request) && uuid(request.requestId) ? request.requestId : crypto.randomUUID()
   const fail = (code: 'INVALID_REQUEST' | 'IPC_UNAVAILABLE' | 'IPC_TIMEOUT'): DesktopResult<T> => ({ requestId, ok: false, error: { code, message: code === 'INVALID_REQUEST' ? '작업 폴더 요청을 확인해 주세요.' : code === 'IPC_TIMEOUT' ? '작업 폴더 응답을 확인할 수 없습니다. 다시 조회해 주세요.' : '작업 폴더 연결을 확인할 수 없습니다.' } })
   if (!plain(request) || !keys(request, ['requestId', 'payload']) || !uuid(request.requestId)) { return fail('INVALID_REQUEST') }
@@ -81,6 +81,16 @@ function historySummary(value: unknown, apiId: string) {
     && ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].includes(value.method)
 }
 const personalBridge: DesktopBridge['personal'] = {
+  editorPreferences: request => workspaceCall('personal:editor-preferences', request, value => value === null || (
+    plain(value) && keys(value, ['openTabs', 'activeApiId', 'editorViews'])
+    && (value.activeApiId === null || uuid(value.activeApiId))
+    && Array.isArray(value.openTabs) && value.openTabs.length <= 200
+    && value.openTabs.every(item => plain(item) && keys(item, ['apiId', 'selectedPresetId'])
+      && uuid(item.apiId) && (item.selectedPresetId === null || uuid(item.selectedPresetId)))
+    && Array.isArray(value.editorViews) && value.editorViews.length <= 200
+    && value.editorViews.every(item => plain(item) && keys(item, ['apiId', 'bodyView'])
+      && uuid(item.apiId) && (item.bodyView === 'fields' || item.bodyView === 'json'))
+  )),
   environmentSelection: request => workspaceCall('personal:environment-selection', request, value => plain(value)
     && (keys(value, []) || keys(value, ['selectedId']) && (value.selectedId === null || uuid(value.selectedId)))),
   history: request => workspaceCall('personal:history', request, value => plain(value) && keys(value, ['items', 'nextBeforeId'])
