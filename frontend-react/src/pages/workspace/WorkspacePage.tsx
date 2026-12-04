@@ -193,6 +193,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
     actionLabel: string
     onConfirm: () => void
   } | null>(null)
+  const tabCloseFocus = useRef<HTMLButtonElement | null>(null)
   const [editTarget, setEditTarget] = useState<CollectionDialogTarget | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<CollectionDeleteTarget | null>(null)
   const [tabs, setTabs] = useState<WorkspaceTab[]>(() => {
@@ -649,7 +650,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
     setDeleteTarget(null)
   }
 
-  function closeTab(id: string, confirmed = false) {
+  function closeTab(id: string, trigger?: HTMLButtonElement, confirmed = false) {
     if (loaded && latestTabs.current.some(tab => tab.request.id === id && tab.execution.status === 'running')) {
       setRequestError({ id, message: 'HTTP 실행이 끝난 뒤 탭을 닫아 주세요.' })
       return
@@ -661,9 +662,10 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
     }
     const dirty = isDirty(target)
     if (!confirmed && (dirty || target.execution.status === 'running')) {
+      tabCloseFocus.current = trigger ?? null
       setConfirmation({ title: `${target.request.name} 탭 닫기`,
         description: <>{dirty && <><span className="tab-close-unsaved-warning text-warning">미저장</span>{' 변경이 사라집니다. '}</>}{target.execution.status === 'running' && '실행 중인 요청을 중단합니다. '}탭을 닫으시겠습니까?</>,
-        actionLabel: '탭 닫기', onConfirm: () => closeTab(id, true) })
+        actionLabel: '탭 닫기', onConfirm: () => closeTab(id, undefined, true) })
       return
     }
     const snapshot = snapshotRef.current
@@ -1119,7 +1121,15 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
         </Tabs>
       </div>
       <AlertDialog open={Boolean(confirmation)} onOpenChange={(open) => { if (!open) { setConfirmation(null) } }}>
-        <AlertDialogContent className="workspace-confirmation-dialog">
+        <AlertDialogContent className="workspace-confirmation-dialog" onCloseAutoFocus={(event) => {
+          const trigger = tabCloseFocus.current
+          tabCloseFocus.current = null
+          // 취소해서 탭이 남아 있을 때만 이전 닫기 버튼으로 포커스를 돌립니다.
+          if (trigger?.isConnected) {
+            event.preventDefault()
+            trigger.focus()
+          }
+        }}>
           <AlertDialogTitle>{confirmation?.title}</AlertDialogTitle>
           <AlertDialogDescription>{confirmation?.description}</AlertDialogDescription>
           <div className="confirmation-actions flex justify-end gap-2">

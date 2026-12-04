@@ -7,7 +7,7 @@ import type { WorkspaceTab } from '../types'
 
 type WorkspaceTabsProps = {
   tabs: WorkspaceTab[]
-  onClose: (id: string) => void
+  onClose: (id: string, button: HTMLButtonElement) => void
 }
 
 export function WorkspaceTabs({ tabs, onClose }: WorkspaceTabsProps) {
@@ -100,7 +100,7 @@ export function WorkspaceTabs({ tabs, onClose }: WorkspaceTabsProps) {
                   variant="ghost"
                   size="icon-xs"
                   aria-label={`${request.name} 탭 닫기`}
-                  onClick={() => onClose(request.id)}
+                  onClick={(event) => onClose(request.id, event.currentTarget)}
                 >
                   <X aria-hidden="true" />
                 </Button>
