@@ -12,6 +12,7 @@ import { once } from 'node:events'
 const require = createRequire(import.meta.url)
 const { openPersonalDatabaseConnection, PERSONAL_MIGRATION_CHECKSUM, PERSONAL_APPLICATION_ID } = require('../dist-electron/electron/personal-database-schema.cjs')
 const { openPersonalDatabase } = require('../dist-electron/electron/personal-database.cjs')
+const { workspaceResult } = require('../dist-electron/electron/workspace-service.cjs')
 const time = '2026-11-22T00:00:00.000Z'
 const json = '{"payloadVersion":1}'
 const jsonBytes = Buffer.byteLength(json)
@@ -231,6 +232,22 @@ test('예기치 않은 Worker 종료 뒤 상태 확인·종료는 성공으로 �
   })
   const database = await openPersonalDatabase({ userData: directory, appVersion: '0.1.0' })
   await worker.terminate()
-  await assert.rejects(database.status(), { code: 'DATABASE_UNAVAILABLE' })
-  await assert.rejects(database.close(), { code: 'DATABASE_UNAVAILABLE' })
+  await assert.rejects(database.status(), { code: 'DATABASE_WORKER_STOPPED' })
+  const result = await workspaceResult({ requestId: randomUUID(), payload: {} }, true,
+    () => database.personal.preferences({ scope: { kind: 'app' } }))
+  assert.equal(result.error.code, 'DATABASE_WORKER_STOPPED')
+  await assert.rejects(database.close(), { code: 'DATABASE_WORKER_STOPPED' })
+})
+
+test('Main IPC는 미지원 DB 버전을 구분하고 기존 DB를 변경하지 않는다', async t => {
+  const { directory, file } = fixture(t)
+  const original = databaseAt(directory)
+  original.exec('PRAGMA user_version = 2')
+  original.close()
+  const before = readFileSync(file)
+  const result = await workspaceResult({ requestId: randomUUID(), payload: {} }, true,
+    () => openPersonalDatabase({ userData: directory, appVersion: '0.1.0' }))
+  assert.equal(result.ok, false)
+  assert.equal(result.error.code, 'DATABASE_VERSION_UNSUPPORTED')
+  assert.deepEqual(readFileSync(file), before)
 })

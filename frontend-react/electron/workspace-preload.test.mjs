@@ -30,6 +30,17 @@ test('Preload는 구현된 작업 폴더와 개인 설정·이력 메서드만 �
   assert.equal(bridge.invoke, undefined)
 })
 
+test('Preload는 개인 저장소 종료와 미지원 버전 응답을 전달한다', async () => {
+  for (const code of ['DATABASE_WORKER_STOPPED', 'DATABASE_VERSION_UNSUPPORTED', 'FORMAT_UNSUPPORTED']) {
+    const { bridge, realm, calls } = fixture((_channel, input) => ({
+      requestId: input.requestId, ok: false, error: { code, message: '데이터를 열 수 없습니다.' },
+    }))
+    const result = await bridge.workspace.open(realm(request()))
+    assert.equal(result.error.code, code)
+    assert.deepEqual(calls, ['workspace:open'])
+  }
+})
+
 test('이력 목록과 상세 응답에서 현재 API와 이력 ID를 검증한다', async () => {
   const summary = { id: randomUUID(), apiId: randomUUID(), savedAt: new Date().toISOString(), presetName: '기본', method: 'GET', url: '/test' }
   const detail = { summary, json: '{}' }

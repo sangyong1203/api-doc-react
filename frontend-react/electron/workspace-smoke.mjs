@@ -70,6 +70,13 @@ try {
   await openFolder(invalid)
   await wait(`Boolean(document.querySelector(${JSON.stringify(`${visible} .workspace-folder-error`)}))`)
   assert.equal(await renderer.evaluate(`document.querySelector(${JSON.stringify(`${visible} .url-input`)}).value`), '/unsaved-folder-edit')
+  const futureFile = path.join(invalid, 'workspace.json')
+  const futureManifest = JSON.stringify({ ...sample['workspace.json'], formatVersion: 2 })
+  await writeFile(futureFile, futureManifest)
+  await openFolder(invalid)
+  await wait(`document.querySelector('${visible} .workspace-folder-error')?.textContent.includes('지원하지 않는 작업 공간 포맷')`)
+  assert.equal(await renderer.evaluate(`document.querySelector('${visible} .url-input').value`), '/unsaved-folder-edit')
+  assert.equal(await readFile(futureFile, 'utf8'), futureManifest)
   await click(`${visible} .workspace-name`)
   await click('.workspace-option:first-child')
   assert.equal(await renderer.evaluate(`document.querySelector(${JSON.stringify(`${visible} .url-input`)}).value`), '{{baseUrl}}/unsaved-demo')
@@ -638,11 +645,17 @@ try {
   assert.ok(!wal?.includes(secretFixture))
   let receivedRequest
   let slowConnectionClosed = false
+  let lostResponses = 0
   const httpServer = createServer((request, response) => {
     receivedRequest = { url: request.url, method: request.method, authorized: request.headers.authorization === `Bearer ${secretFixture}` }
     if (request.url === '/cancel-test') {
       response.once('close', () => { slowConnectionClosed = true })
       response.writeHead(200, { 'content-type': 'text/plain' }).write('partial')
+      return
+    }
+    if (request.url === '/lost-response') {
+      lostResponses++
+      response.writeHead(200, { 'content-type': 'text/plain' }).write('partial', () => response.destroy())
       return
     }
     if (request.url === '/response-json') {
@@ -669,6 +682,12 @@ try {
     await wait(`document.querySelector('${visible}')?.textContent.includes('실행이 취소되었습니다')`)
     for (let attempt = 0; attempt < 100 && !slowConnectionClosed; attempt++) { await delay(50) }
     assert.equal(slowConnectionClosed, true)
+    const lostUrl = `http://127.0.0.1:${httpServer.address().port}/lost-response`
+    await input(`${visible} .url-input`, lostUrl)
+    await click(`${visible} .request-send`)
+    await wait(`document.querySelector('${visible} .response-error')?.textContent.includes('서버에서 처리 성공 여부를 확인해 주세요.')`)
+    assert.equal(lostResponses, 1)
+    assert.equal(await renderer.evaluate(`document.querySelector('${visible} .url-input').value`), lostUrl)
     await input(`${visible} .url-input`, `http://127.0.0.1:${httpServer.address().port}/{{route}}`)
     await click(`${visible} .request-send`)
     await wait(`document.querySelector('${visible} .response-metrics')?.textContent.includes('422')`)

@@ -130,11 +130,11 @@ export function openPersonalDatabase(options: { userData: string; appVersion: st
         if (reply.ok) { item.resolve(reply.data) } else { item.reject(new PersonalDatabaseError(reply.error.code)) }
       }
     })
-    worker.once('error', () => fail(new PersonalDatabaseError('DATABASE_UNAVAILABLE')))
+    worker.once('error', () => fail(new PersonalDatabaseError(ready ? 'DATABASE_WORKER_STOPPED' : 'DATABASE_UNAVAILABLE')))
     worker.once('exit', (code) => {
       release?.()
       if (code !== 0 || !ready || !stopping || pending.size > 0 || failure) {
-        const error = failure ?? new PersonalDatabaseError('DATABASE_UNAVAILABLE')
+        const error = failure ?? new PersonalDatabaseError(ready ? 'DATABASE_WORKER_STOPPED' : 'DATABASE_UNAVAILABLE')
         fail(error)
         rejectExit(error)
       } else { resolveExit() }

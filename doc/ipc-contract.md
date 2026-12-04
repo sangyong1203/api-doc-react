@@ -156,7 +156,7 @@ SQLite 연결·경로·SQL은 Main/DB Worker 내부에 둔다. Renderer는 작�
 | IPC_UNAVAILABLE / IPC_TIMEOUT | 전송 실패와 저장 결과 불명확 상태를 구분. 읽기는 명시 재조회, 쓰기는 작업 상태 확인 |
 | BUSY / PAYLOAD_TOO_LARGE | 작업 중 또는 제한 초과 안내, 새 요청 자동 생성 없음 |
 | OPERATION_ID_REUSED / WORKSPACE_RECOVERY_REQUIRED | 쓰기 중단, 작업 상태·복구 결과 확인 |
-| DATABASE_UNAVAILABLE / DATABASE_VERSION_UNSUPPORTED / DATABASE_WRITE_FAILED | 개인 저장 실패 안내, DB 자동 초기화·버전 낮추기 금지 |
+| DATABASE_UNAVAILABLE / DATABASE_WORKER_STOPPED / DATABASE_VERSION_UNSUPPORTED / DATABASE_WRITE_FAILED | 개인 DB를 열 수 없는 경우, 사용 중 처리 중단, 미지원 버전, 쓰기 실패를 각각 안내. 기존 DB 보존 |
 | FILE_READ_FAILED / FILE_WRITE_FAILED | 원본·초안 유지, 사용자 확인 후 재시도 |
 | NOT_FOUND / INTERNAL_ERROR | 누락 항목 또는 처리 실패 안내, 비밀값 없는 추적 ID 제공 |
 

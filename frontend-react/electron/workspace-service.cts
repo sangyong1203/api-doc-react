@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { CommitStatus, CommittedWorkspace, DesktopDataApi, DesktopResult, EditorPreferences, SharedApi, WorkspaceCommit, WorkspaceConnection, WorkspaceSelection } from '../src/types/desktopData.js'
 import { managedApi } from '../src/types/desktopData.js'
 import type { PersonalDatabase } from './personal-database.cjs'
+import { PersonalDatabaseError } from './personal-database-contract.cjs'
 import { object, text, uuid, validatePreferences } from './personal-data-validation.cjs'
 import { createWorkspaceFiles, readWorkspaceSnapshot, selectWorkspaceRoot } from './workspace-files.cjs'
 import type { WorkspaceRoot } from './workspace-files.cjs'
@@ -479,9 +480,9 @@ export async function workspaceResult<T>(request: unknown, trusted: boolean, act
     const envelope = object(request, ['requestId', 'payload']); uuid(envelope.requestId); requestId = envelope.requestId
     return { requestId, ok: true, data: await action(envelope.payload) }
   } catch (error) {
-    const known = error instanceof WorkspaceError ? error : error !== null && typeof error === 'object' && 'code' in error
-      && ['INVALID_REQUEST', 'DATABASE_UNAVAILABLE', 'DATABASE_VERSION_UNSUPPORTED', 'NOT_FOUND'].includes(String(error.code))
-      ? new WorkspaceError(error.code === 'INVALID_REQUEST' ? 'INVALID_REQUEST' : error.code === 'NOT_FOUND' ? 'WORKSPACE_NOT_FOUND' : 'DATABASE_UNAVAILABLE') : new WorkspaceError('INTERNAL_ERROR')
+    const known = error instanceof WorkspaceError || error instanceof PersonalDatabaseError ? error : error !== null && typeof error === 'object' && 'code' in error
+      && (error.code === 'INVALID_REQUEST' || error.code === 'NOT_FOUND')
+      ? new WorkspaceError(error.code === 'INVALID_REQUEST' ? 'INVALID_REQUEST' : 'WORKSPACE_NOT_FOUND') : new WorkspaceError('INTERNAL_ERROR')
     return { requestId, ok: false, error: { code: known.code, message: known.message } }
   }
 }

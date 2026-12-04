@@ -273,7 +273,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
       requestId: crypto.randomUUID(), payload: { handle, settings: JSON.parse(editorSettings) as EditorPreferences },
     }).then(result => {
       if (lastEditorSettings.current === editorSettings) {
-        setEditorPreferencesError(result.ok ? null : '탭 설정을 저장하지 못했습니다. 현재 편집은 유지됩니다.')
+        setEditorPreferencesError(result.ok ? null : `탭 설정을 저장하지 못했습니다. ${result.error.message} 현재 편집은 유지됩니다.`)
       }
     })
   }, [editorSettings, handle])
@@ -804,7 +804,10 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
             if (result?.error.code === 'HTTP_CANCELLED') {
               return { ...tab, execution: { status: 'cancelled' } }
             }
-            return { ...tab, execution: { status: 'error', message: result?.error.message ?? '앱 내부 HTTP 실행에 연결할 수 없습니다.' } }
+            const message = !result || ['IPC_TIMEOUT', 'IPC_UNAVAILABLE', 'HTTP_TIMEOUT', 'HTTP_NETWORK_FAILED'].includes(result.error.code)
+              ? '응답을 받지 못했습니다. 요청을 다시 보내기 전에 서버에서 처리 성공 여부를 확인해 주세요.'
+              : result.error.message
+            return { ...tab, execution: { status: 'error', message } }
           }
           const { sent } = result.data
           const headers = sent.generatedContentType
@@ -813,7 +816,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
           return { ...tab, execution: { status: 'complete', response: result.data }, requestSnapshot: { ...requestSnapshot, headers, sentBodyBytes: sent.bodyBytes } }
         })
       } catch {
-        updateTab(request.id, tab => ({ ...tab, execution: { status: 'error', message: 'HTTP 실행 결과를 확인할 수 없습니다.' } }))
+        updateTab(request.id, tab => ({ ...tab, execution: { status: 'error', message: '응답을 받지 못했습니다. 요청을 다시 보내기 전에 서버에서 처리 성공 여부를 확인해 주세요.' } }))
       } finally { httpRunning.current = null }
       return
     }
@@ -924,8 +927,11 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
       } else {
         const response = await desktop.commit({ requestId: crypto.randomUUID(), payload: current.payload })
         if (response.ok) { await finishFolderSave(response.data); return }
-        if (!['IPC_TIMEOUT', 'IPC_UNAVAILABLE', 'WORKSPACE_RECOVERY_REQUIRED'].includes(response.error.code)) { folderSave.current = null; setPendingSaveId(null); setSaveUnconfirmed(false) }
-        setRequestError({ id: current.request.id, message: response.error.message })
+        const unconfirmed = ['IPC_TIMEOUT', 'IPC_UNAVAILABLE', 'WORKSPACE_RECOVERY_REQUIRED'].includes(response.error.code)
+        if (!unconfirmed) { folderSave.current = null; setPendingSaveId(null); setSaveUnconfirmed(false) }
+        setRequestError({ id: current.request.id, message: unconfirmed
+          ? `${response.error.message} 저장 버튼으로 기존 작업의 상태를 확인해 주세요.`
+          : response.error.message })
       }
       if (folderSave.current) { setSaveUnconfirmed(true) }
     } catch {
