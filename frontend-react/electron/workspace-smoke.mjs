@@ -643,6 +643,25 @@ try {
     return null
   })
   assert.ok(!wal?.includes(secretFixture))
+  // 테스트 저장소에서 전체 스테이징을 해도 공유 문서만 들어가는지 확인합니다.
+  await git(folder, 'add', '-A')
+  const stagedPaths = (await git(folder, 'ls-files', '-z')).stdout.split('\0').filter(Boolean)
+  assert.ok(stagedPaths.includes('workspace.json'))
+  assert.ok(stagedPaths.includes(path.relative(folder, devFile).split(path.sep).join('/')))
+  for (const relative of stagedPaths) {
+    assert.match(relative, /^(workspace\.json|(?:apis|environments)\/[0-9a-f-]+\.json)$/)
+    assert.ok(!(await git(folder, 'show', `:${relative}`)).stdout.includes(secretFixture))
+  }
+  const personalCounts = await main.evaluate(`(()=>{
+    const {DatabaseSync}=process.mainModule.require('node:sqlite')
+    const db=new DatabaseSync(${JSON.stringify(path.join(process.env.APIDOC_TEST_USER_DATA_DIR, 'personal.sqlite'))},{readOnly:true})
+    try {
+      return { preferences:db.prepare('SELECT count(*) AS n FROM workspace_preferences').get().n,
+        history:db.prepare('SELECT count(*) AS n FROM api_save_history').get().n }
+    } finally { db.close() }
+  })()`)
+  assert.ok(personalCounts.preferences > 0)
+  assert.ok(personalCounts.history > 0)
   let receivedRequest
   let slowConnectionClosed = false
   let lostResponses = 0
