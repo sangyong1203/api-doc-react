@@ -174,12 +174,15 @@ export type RemoteWorkspacePreview = {
   workspaceChanged: boolean
   environmentChanged: boolean
 }
+export type RemoteWorkspaceCheck = RemoteWorkspacePreview & { checkId: EntityId; localRevision: ContentHash }
+export type ApplyRemoteWorkspace = { handle: WorkspaceHandle; checkId: EntityId; operationId: EntityId; apiId: EntityId | null }
 
 export type DesktopDataApi = {
   workspace: {
     open: (request: DesktopRequest<OpenWorkspace>) => Promise<DesktopResult<WorkspaceSelection>>
     create: (request: DesktopRequest<{ name: string }>) => Promise<DesktopResult<WorkspaceSelection>>
-    previewRemote: (request: DesktopRequest<{ handle: WorkspaceHandle }>) => Promise<DesktopResult<RemoteWorkspacePreview>>
+    previewRemote: (request: DesktopRequest<{ handle: WorkspaceHandle }>) => Promise<DesktopResult<RemoteWorkspaceCheck>>
+    applyRemote: (request: DesktopRequest<ApplyRemoteWorkspace>) => Promise<DesktopResult<{ preview: RemoteWorkspaceCheck; snapshot: WorkspaceSnapshot }>>
     snapshot: (request: DesktopRequest<{ handle: WorkspaceHandle }>) => Promise<DesktopResult<WorkspaceSnapshot>>
     commit: (request: DesktopRequest<WorkspaceCommit>) => Promise<DesktopResult<CommittedWorkspace>>
     commitStatus: (request: DesktopRequest<{ handle: WorkspaceHandle; operationId: EntityId }>) => Promise<DesktopResult<CommitStatus>>

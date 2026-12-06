@@ -2,15 +2,20 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 
 const require = createRequire(import.meta.url)
 const { compareRemoteWorkspace } = require('../dist-electron/electron/workspace-git.cjs')
+const { WorkspaceService } = require('../dist-electron/electron/workspace-service.cjs')
+const { WorkspaceWriter } = require('../dist-electron/electron/workspace-writer.cjs')
+const { openPersonalDatabase } = require('../dist-electron/electron/personal-database.cjs')
 const { managedApi } = require('../dist-electron/src/types/desktopData.js')
 const samples = JSON.parse(await readFile(new URL('../../doc/storage-v1.samples.json', import.meta.url), 'utf8'))
 const encode = files => Object.fromEntries(Object.entries(files).map(([key, value]) => [key, JSON.stringify(value)]))
 
-test('원격 API 변경·추가·삭제와 로컬 충돌을 구분하며 비교 대상에 쓰지 않는다', () => {
+function remoteFixture() {
   const original = samples.valid.find(item => item.name === 'main').files
   const [updatedPath, removedPath] = Object.keys(original).filter(key => key.startsWith('apis/'))
   const added = managedApi(randomUUID(), randomUUID(), { name: '원격 신규 API', method: 'GET', url: '/new' })
@@ -23,6 +28,11 @@ test('원격 API 변경·추가·삭제와 로컬 충돌을 구분하며 비교 
   }
   delete remote[removedPath]
   remote[`apis/${added.id}.json`] = added
+  return { original, remote, updatedPath, removedPath, added }
+}
+
+test('원격 API 변경·추가·삭제와 로컬 충돌을 구분하며 비교 대상에 쓰지 않는다', () => {
+  const { original, remote, updatedPath } = remoteFixture()
   const local = structuredClone(original)
   local[updatedPath].url = '/local'
   const localFiles = encode(local)
@@ -35,4 +45,49 @@ test('원격 API 변경·추가·삭제와 로컬 충돌을 구분하며 비교 
   localFiles[updatedPath] = JSON.stringify(remote[updatedPath], null, 2)
   assert.deepEqual(compareRemoteWorkspace(encode(original), encode(remote), localFiles, original['workspace.json'].id).apis.map(item => item.status),
     ['Deleted', 'New'])
+})
+
+test('개별·전체 반영은 실제 파일을 저장하고 확인 이후의 외부 파일 변경을 거부한다', async () => {
+  const { original, remote, updatedPath, removedPath, added } = remoteFixture()
+  const directory = await mkdtemp(path.join(tmpdir(), 'apidoc-remote-apply-'))
+  const workspace = path.join(directory, 'workspace'), profile = path.join(directory, 'profile')
+  let database
+  try {
+    for (const [relative, content] of Object.entries(encode(original))) {
+      const file = path.join(workspace, relative)
+      await mkdir(path.dirname(file), { recursive: true })
+      await writeFile(file, content)
+    }
+    database = await openPersonalDatabase({ userData: profile, appVersion: 'test' })
+    const service = new WorkspaceService(database, async () => workspace, () => true, await WorkspaceWriter.open(profile))
+    const owner = { windowId: 1, frame: {} }
+    const opened = await service.open(owner, { source: 'dialog' })
+    const { handle } = opened.connection
+    const checkId = randomUUID()
+    // HTTPS fetch는 별도 검증하며 실제 반영 경로에는 확인한 원격 파일의 고정 사본을 공급합니다.
+    service.remotePreview = { handle, checkId, revision: opened.snapshot.revision, source: { base: encode(original), remote: encode(remote) } }
+    const apply = (id, apiId) => service.applyRemote(owner, { handle, checkId: id, apiId, operationId: randomUUID() })
+    const updated = await apply(checkId, original[updatedPath].id)
+    assert.equal(JSON.parse(await readFile(path.join(workspace, updatedPath), 'utf8')).url, '/remote')
+    assert.deepEqual(updated.preview.apis.map(api => api.status), ['Deleted', 'New'])
+    assert.equal(await readFile(path.join(workspace, removedPath), 'utf8'), encode(original)[removedPath])
+    assert.equal(await readFile(path.join(workspace, 'workspace.json'), 'utf8'), encode(original)['workspace.json'])
+    const created = await apply(updated.preview.checkId, added.id)
+    assert.deepEqual(created.preview.apis.map(api => api.status), ['Deleted'])
+    assert.ok(created.snapshot.apis.some(api => api.id === added.id))
+
+    const retainedPath = path.join(workspace, removedPath)
+    await writeFile(retainedPath, JSON.stringify({ ...original[removedPath], url: '/locally-edited' }))
+    await assert.rejects(apply(created.preview.checkId, null), { code: 'FILE_CONFLICT' })
+    assert.equal(JSON.parse(await readFile(retainedPath, 'utf8')).url, '/locally-edited')
+    await writeFile(retainedPath, encode(original)[removedPath])
+    const final = await apply(created.preview.checkId, null)
+    assert.deepEqual(final.preview.apis, [])
+    assert.equal(final.preview.workspaceChanged, false)
+    assert.deepEqual(JSON.parse(await readFile(path.join(workspace, 'workspace.json'), 'utf8')), remote['workspace.json'])
+    await assert.rejects(readFile(retainedPath), { code: 'ENOENT' })
+  } finally {
+    await database?.close()
+    await rm(directory, { recursive: true, force: true })
+  }
 })

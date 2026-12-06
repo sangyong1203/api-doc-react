@@ -3,7 +3,7 @@ import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { devNull, tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import type { RemoteWorkspacePreview, WorkspaceSnapshot } from '../src/types/desktopData.js'
+import type { RemoteWorkspacePreview, WorkspaceCommit, WorkspaceSnapshot } from '../src/types/desktopData.js'
 import { validateWorkspaceBundle, WorkspaceError, WORKSPACE_LIMITS } from './workspace-format.cjs'
 import { stableJson } from './workspace-write-files.cjs'
 
@@ -11,6 +11,17 @@ const execute = promisify(execFile)
 const commitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 const managedPath = /^(?:workspace\.json|(?:apis|environments)\/[0-9a-f-]{36}\.json)$/
 type Bundle = Record<string, string>
+export type RemoteWorkspaceSource = { base: Bundle; remote: Bundle }
+type Manifest = {
+  collections: Array<{ id: string; apiIds: string[]; folders: Array<{ id: string; apiIds: string[] }> }>
+}
+const canonical = (json?: string) => json === undefined ? undefined : stableJson(JSON.parse(json))
+
+export function workspaceBundle(snapshot: WorkspaceSnapshot): Bundle {
+  return Object.fromEntries([snapshot.workspace, ...snapshot.apis, ...snapshot.environments].map(document => [
+    document.kind === 'workspace' ? 'workspace.json' : `${document.kind === 'api' ? 'apis' : 'environments'}/${document.id}.json`, document.json,
+  ]))
+}
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
   // 원격 확인에는 사용자의 Git 설정, 인증 도우미 또는 저장소 훅을 사용하지 않습니다.
@@ -52,7 +63,6 @@ export function compareRemoteWorkspace(base: Bundle, remote: Bundle, local: Bund
   if (validateWorkspaceBundle(base).id !== workspaceId || validateWorkspaceBundle(remote).id !== workspaceId) {
     throw new WorkspaceError('DOCUMENT_INVALID', '원격 파일이 현재 작업 공간과 일치하지 않습니다.')
   }
-  const canonical = (json?: string) => json === undefined ? undefined : stableJson(JSON.parse(json))
   const compare = (name: string) => {
     const before = canonical(base[name]), incoming = canonical(remote[name]), current = canonical(local[name])
     return { pending: incoming !== before && incoming !== current, conflict: before !== current }
@@ -71,7 +81,7 @@ export function compareRemoteWorkspace(base: Bundle, remote: Bundle, local: Bund
 }
 
 /** 설정된 origin의 같은 브랜치를 임시 bare 저장소로 가져옵니다. 작업 폴더에는 쓰지 않습니다. */
-export async function previewRemoteWorkspace(root: string, local: WorkspaceSnapshot): Promise<RemoteWorkspacePreview> {
+export async function fetchRemoteWorkspace(root: string): Promise<RemoteWorkspaceSource> {
   const directory = path.join(root, '.git')
   let temporary: string | undefined
   try {
@@ -97,14 +107,80 @@ export async function previewRemoteWorkspace(root: string, local: WorkspaceSnaps
     const remoteId = (await git(temporary, 'rev-parse', '--verify', 'refs/heads/incoming')).trim()
     try { await git(temporary, 'merge-base', '--is-ancestor', headId, remoteId) }
     catch { throw new WorkspaceError('FILE_CONFLICT', '로컬과 원격 브랜치 이력이 일치하지 않습니다. 현재 브랜치의 동기화 상태를 확인해 주세요.') }
-    const files = Object.fromEntries([local.workspace, ...local.apis, ...local.environments].map(document => [
-      document.kind === 'workspace' ? 'workspace.json' : `${document.kind === 'api' ? 'apis' : 'environments'}/${document.id}.json`, document.json,
-    ]))
-    return compareRemoteWorkspace(await readTree(temporary, headId), await readTree(temporary, remoteId), files, local.workspace.id)
+    return { base: await readTree(temporary, headId), remote: await readTree(temporary, remoteId) }
   } catch (error) {
     if (error instanceof WorkspaceError) { throw error }
     throw new WorkspaceError('FILE_READ_FAILED', '원격 Git 변경을 확인할 수 없습니다. Git 설치, HTTPS origin, 브랜치와 원격 접근 권한을 확인해 주세요.')
   } finally {
     if (temporary) { await rm(temporary, { recursive: true, force: true }).catch(() => {}) }
   }
+}
+
+/** 선택 반영 후에도 다른 API와 공유 환경의 로컬 변경은 유지합니다. */
+export function planRemoteApply(source: RemoteWorkspaceSource, snapshot: WorkspaceSnapshot, apiId: string | null,
+  appliedManifest?: string): { changes: WorkspaceCommit['changes']; manifest?: string } {
+  const { base, remote } = source
+  const local = workspaceBundle(snapshot)
+  const preview = compareRemoteWorkspace(base, remote, local, snapshot.workspace.id)
+  const after = { ...local }
+  const manifestPath = 'workspace.json'
+  if (apiId !== null) {
+    const item = preview.apis.find(api => api.id === apiId)
+    if (!item) { throw new WorkspaceError('INVALID_REQUEST', '반영할 원격 API를 다시 확인해 주세요.') }
+    if (item.conflict) { throw new WorkspaceError('FILE_CONFLICT') }
+    const key = `apis/${apiId}.json`
+    if (item.status === 'Updated') {
+      after[key] = remote[key]
+    } else {
+      const manifest = JSON.parse(local[manifestPath]) as Manifest
+      const parents = manifest.collections.flatMap(collection => [collection, ...collection.folders])
+      if (item.status === 'Deleted') {
+        const original = JSON.parse(base[manifestPath]) as Manifest
+        const originalParent = original.collections.flatMap(collection => [collection, ...collection.folders])
+          .find(parent => parent.apiIds.includes(apiId))
+        const localParent = parents.find(parent => parent.apiIds.includes(apiId))
+        if (originalParent?.id !== localParent?.id) { throw new WorkspaceError('FILE_CONFLICT') }
+        for (const parent of parents) { parent.apiIds = parent.apiIds.filter(id => id !== apiId) }
+        delete after[key]
+      } else {
+        const remoteManifest = JSON.parse(remote[manifestPath]) as Manifest
+        const remoteParent = remoteManifest.collections.flatMap(collection => [collection, ...collection.folders])
+          .find(parent => parent.apiIds.includes(apiId))
+        const parent = remoteParent && parents.find(entry => entry.id === remoteParent.id)
+        if (!remoteParent || !parent) {
+          throw new WorkspaceError('FILE_CONFLICT', '이 API는 새 폴더 또는 컬렉션에 속합니다. 전체 반영을 사용해 주세요.')
+        }
+        const following = remoteParent.apiIds.slice(remoteParent.apiIds.indexOf(apiId) + 1).find(id => parent.apiIds.includes(id))
+        parent.apiIds.splice(following ? parent.apiIds.indexOf(following) : parent.apiIds.length, 0, apiId)
+        after[key] = remote[key]
+      }
+      after[manifestPath] = JSON.stringify(manifest)
+    }
+  } else {
+    for (const name of new Set([...Object.keys(base), ...Object.keys(remote)])) {
+      const before = canonical(base[name]), incoming = canonical(remote[name]), current = canonical(local[name])
+      if (before === incoming || current === incoming) { continue }
+      if (current !== before && !(name === manifestPath && current === canonical(appliedManifest))) {
+        throw new WorkspaceError('FILE_CONFLICT')
+      }
+      if (remote[name] === undefined) { delete after[name] } else { after[name] = remote[name] }
+    }
+  }
+  validateWorkspaceBundle(after)
+  const originals = new Map([snapshot.workspace, ...snapshot.apis, ...snapshot.environments].map(item => [item.id, item.hash]))
+  const changes: WorkspaceCommit['changes'] = []
+  for (const name of new Set([...Object.keys(local), ...Object.keys(after)])) {
+    if (canonical(local[name]) === canonical(after[name])) { continue }
+    const kind = name === manifestPath ? 'workspace' : name.startsWith('apis/') ? 'api' : 'environment'
+    const id = JSON.parse(after[name] ?? local[name]).id as string
+    const expectedHash = originals.get(id) ?? null
+    if (after[name] === undefined) {
+      if (kind === 'workspace' || !expectedHash) { throw new WorkspaceError('INVALID_REQUEST') }
+      changes.push({ action: 'delete', kind, id, expectedHash })
+    } else { changes.push({ action: 'put', kind, id, expectedHash, json: after[name] }) }
+  }
+  const manifest = apiId !== null && changes.some(change => change.kind === 'workspace')
+    && (canonical(local[manifestPath]) === canonical(base[manifestPath]) || canonical(local[manifestPath]) === canonical(appliedManifest))
+    ? after[manifestPath] : appliedManifest
+  return { changes, manifest }
 }

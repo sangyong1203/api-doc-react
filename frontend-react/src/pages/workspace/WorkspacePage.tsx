@@ -29,7 +29,7 @@ import { createSampleResponse, SAMPLE_COLLECTIONS, SAMPLE_FOLDERS, SAMPLE_REQUES
 import type { RequestField, SampleRequest, Workspace, WorkspaceTab } from '@/features/workspace/types'
 import '@/styles/workspace.css'
 import { decodeFolderWorkspace, decodeHistoryRequest, encodeApiEdit } from '@/features/workspace/storageModel'
-import { managedApi, type CommittedWorkspace, type EditorPreferences, type PutDocument, type SaveHistorySummary, type SharedApi, type WorkspaceCommit, type WorkspaceSnapshot } from '@/types/desktopData'
+import { managedApi, type CommittedWorkspace, type EditorPreferences, type PutDocument, type RemoteWorkspaceCheck, type SaveHistorySummary, type SharedApi, type WorkspaceCommit, type WorkspaceSnapshot } from '@/types/desktopData'
 import type { FolderWorkspace } from '@/features/workspace/storageModel'
 import type { CreateWorkspaceResult } from '@/features/workspace/types'
 import { Badge } from '@/components/ui/badge'
@@ -310,6 +310,45 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
     return () => { stopped = true; window.clearInterval(interval); window.removeEventListener('focus', checkFiles) }
   }, [handle, visible])
 
+  function showWorkspaceSnapshot(snapshot: WorkspaceSnapshot, base: WorkspaceSnapshot): string | null {
+    if (!loaded) { return '작업 폴더를 열어 주세요.' }
+    const { name } = JSON.parse(snapshot.workspace.json) as { name: string }
+    const next = decodeFolderWorkspace({ ...loaded.connection, name }, snapshot)
+    const nextRequests = new Map(next.requests.map(request => [request.id, request]))
+    const previousHashes = new Map(base.apis.map(document => [document.id, document.hash]))
+    const nextHashes = new Map(snapshot.apis.map(document => [document.id, document.hash]))
+    const changed = (tab: WorkspaceTab) => {
+      const request = nextRequests.get(tab.request.id)
+      return !request || previousHashes.get(request.id) !== nextHashes.get(request.id)
+        || request.collectionId !== tab.saved.collectionId || request.folderId !== tab.saved.folderId
+    }
+    const current = latestTabs.current
+    const conflicts = current.filter(tab => changed(tab) && isDirty(tab))
+    if (conflicts.length) {
+      return `미저장 편집과 겹치는 API가 있습니다. 변경을 보관하거나 해당 탭에서 편집을 버린 뒤 다시 반영해 주세요. (${conflicts.map(tab => tab.saved.name).join(', ')})`
+    }
+    const updated = current.flatMap(tab => {
+      if (!changed(tab)) { return [tab] }
+      const request = nextRequests.get(tab.request.id)
+      if (!request) { return [] }
+      const presets = next.presetsByApi[request.id]
+      return [createTab(request, presets.find(preset => preset.id === tab.selectedPresetId)
+        ?? presets.find(preset => preset.id === next.defaultPresets[request.id]))]
+    })
+    const remaining = new Set(updated.map(tab => tab.request.id))
+    snapshotRef.current = snapshot
+    onSnapshot(snapshot, next)
+    retainEnvironmentSecrets(next.environments)
+    setCollections(next.collections)
+    setFolders(next.folders)
+    setRequests(next.requests)
+    mergePresetRefresh(next, base)
+    setTabs(updated)
+    setActiveId(id => id && remaining.has(id) ? id : updated[0]?.request.id ?? null)
+    setRequestError(null)
+    return null
+  }
+
   async function applyExternalFiles() {
     const desktop = window.apidocDesktop?.workspace, base = snapshotRef.current
     if (!desktop || !loaded || !base || saveBusy.current || treeSave.current || folderSave.current || httpRunning.current) { return }
@@ -320,44 +359,46 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
       const result = await desktop.snapshot({ requestId: crypto.randomUUID(), payload: { handle: loaded.connection.handle } })
       if (!result.ok) { setExternalChange('unreadable'); setExternalError(result.error.message); return }
       if (result.data.revision === base.revision) { setExternalChange(null); return }
-      const { name } = JSON.parse(result.data.workspace.json) as { name: string }
-      const next = decodeFolderWorkspace({ ...loaded.connection, name }, result.data)
-      const nextRequests = new Map(next.requests.map(request => [request.id, request]))
-      const previousHashes = new Map(base.apis.map(document => [document.id, document.hash]))
-      const nextHashes = new Map(result.data.apis.map(document => [document.id, document.hash]))
-      const changed = (tab: WorkspaceTab) => {
-        const request = nextRequests.get(tab.request.id)
-        return !request || previousHashes.get(request.id) !== nextHashes.get(request.id)
-          || request.collectionId !== tab.saved.collectionId || request.folderId !== tab.saved.folderId
-      }
-      const current = latestTabs.current
-      const conflicts = current.filter(tab => changed(tab) && isDirty(tab))
-      if (conflicts.length) {
-        setExternalError(`미저장 편집과 겹치는 API가 있습니다. 변경을 보관하거나 해당 탭에서 편집을 버린 뒤 다시 반영해 주세요. (${conflicts.map(tab => tab.saved.name).join(', ')})`)
-        return
-      }
-      const updated = current.flatMap(tab => {
-        if (!changed(tab)) { return [tab] }
-        const request = nextRequests.get(tab.request.id)
-        if (!request) { return [] }
-        const presets = next.presetsByApi[request.id]
-        return [createTab(request, presets.find(preset => preset.id === tab.selectedPresetId)
-          ?? presets.find(preset => preset.id === next.defaultPresets[request.id]))]
-      })
-      const remaining = new Set(updated.map(tab => tab.request.id))
-      snapshotRef.current = result.data
-      onSnapshot(result.data, next)
-      retainEnvironmentSecrets(next.environments)
-      setCollections(next.collections)
-      setFolders(next.folders)
-      setRequests(next.requests)
-      mergePresetRefresh(next, base)
-      setTabs(updated)
-      setActiveId(id => id && remaining.has(id) ? id : updated[0]?.request.id ?? null)
-      setRequestError(null)
+      const error = showWorkspaceSnapshot(result.data, base)
+      if (error) { setExternalError(error); return }
       setExternalChange(null)
     } catch { setExternalError('작업 폴더를 읽지 못했습니다. 현재 편집을 유지한 채 다시 시도해 주세요.') }
     finally { saveBusy.current = false; setApplyingFiles(false) }
+  }
+
+  async function applyRemoteChanges(preview: RemoteWorkspaceCheck, apiId: string | null): Promise<RemoteWorkspaceCheck> {
+    const desktop = window.apidocDesktop?.workspace
+    const base = snapshotRef.current
+    if (!desktop || !handle || !base || saveBusy.current || treeSave.current || folderSave.current || httpRunning.current) {
+      throw new Error('현재 작업이 끝난 뒤 변경을 반영해 주세요.')
+    }
+    if (base.revision !== preview.localRevision) {
+      throw new Error('화면과 디스크의 파일 상태가 다릅니다. 파일 상태를 먼저 확인해 주세요.')
+    }
+    const selected = new Set(apiId === null ? preview.apis.map(api => api.id) : [apiId])
+    const wholeTree = apiId === null && preview.workspaceChanged
+    const dirty = latestTabs.current.filter(tab => (wholeTree || selected.has(tab.request.id)) && isDirty(tab))
+    if (dirty.length) {
+      throw new Error(`미저장 편집을 먼저 처리해 주세요. (${dirty.map(tab => tab.request.name).join(', ')})`)
+    }
+    saveBusy.current = true
+    setApplyingFiles(true)
+    try {
+      const response = await desktop.applyRemote({ requestId: crypto.randomUUID(), payload: {
+        handle, checkId: preview.checkId, operationId: crypto.randomUUID(), apiId,
+      } })
+      if (!response.ok) {
+        if (response.error.code === 'IPC_TIMEOUT' || response.error.code === 'IPC_UNAVAILABLE') {
+          throw new Error('반영 응답을 확인하지 못했습니다. 파일 상태를 먼저 확인해 주세요.')
+        }
+        throw new Error(response.error.message)
+      }
+      const error = showWorkspaceSnapshot(response.data.snapshot, base)
+      if (error) { throw new Error(error) }
+      setExternalChange(null)
+      setExternalError(null)
+      return response.data.preview
+    } finally { saveBusy.current = false; setApplyingFiles(false) }
   }
 
   function mergePresetRefresh(next: FolderWorkspace, base: WorkspaceSnapshot) {
@@ -1127,7 +1168,8 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
           )}
         </Tabs>
       </div>
-      {visible && remoteChangesOpen && handle && <RemoteChangesDialog handle={handle} onClose={() => { setRemoteChangesOpen(false) }} />}
+      {visible && remoteChangesOpen && handle && <RemoteChangesDialog handle={handle} onApply={applyRemoteChanges}
+        onClose={() => { setRemoteChangesOpen(false) }} />}
       <AlertDialog open={Boolean(confirmation)} onOpenChange={(open) => { if (!open) { setConfirmation(null) } }}>
         <AlertDialogContent className="workspace-confirmation-dialog" onCloseAutoFocus={(event) => {
           const trigger = tabCloseFocus.current

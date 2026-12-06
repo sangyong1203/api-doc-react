@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { CommitStatus, CommittedWorkspace, DesktopDataApi, DesktopResult, EditorPreferences, SharedApi, WorkspaceCommit, WorkspaceConnection, WorkspaceSelection } from '../src/types/desktopData.js'
+import type { CommitStatus, CommittedWorkspace, DesktopDataApi, DesktopResult, EditorPreferences, SharedApi, WorkspaceCommit, WorkspaceConnection, WorkspaceSelection, WorkspaceSnapshot } from '../src/types/desktopData.js'
 import { managedApi } from '../src/types/desktopData.js'
 import type { PersonalDatabase } from './personal-database.cjs'
 import { PersonalDatabaseError } from './personal-database-contract.cjs'
@@ -9,7 +9,7 @@ import type { WorkspaceRoot } from './workspace-files.cjs'
 import { validateApiEdit, WorkspaceError } from './workspace-format.cjs'
 import { WorkspaceWriter } from './workspace-writer.cjs'
 import { isHash } from './workspace-write-journal.cjs'
-import { previewRemoteWorkspace } from './workspace-git.cjs'
+import { compareRemoteWorkspace, fetchRemoteWorkspace, planRemoteApply, workspaceBundle, type RemoteWorkspaceSource } from './workspace-git.cjs'
 import { stableJson } from './workspace-write-files.cjs'
 import { executeHttp } from './http-execution.cjs'
 import { responseFilename, writeResponseFile } from './http-response-file.cjs'
@@ -57,6 +57,7 @@ export class WorkspaceService {
     }
   }
   private releaseConnection(handle: string): void {
+    if (this.remotePreview?.handle === handle) { this.remotePreview = undefined }
     const owner = this.connections.get(handle)?.owner
     const running = owner && this.runningHttp.get(owner.windowId)
     if (running?.handle === handle) { running.controller.abort() }
@@ -155,6 +156,7 @@ export class WorkspaceService {
     return snapshot
   }
   private readonly remoteChecks = new Set<string>()
+  private remotePreview?: { checkId: string; handle: string; revision: WorkspaceSnapshot['revision']; source: RemoteWorkspaceSource; appliedManifest?: string }
 
   async previewRemote(owner: WorkspaceOwner, input: unknown) {
     const data = object(input, ['handle'])
@@ -164,10 +166,57 @@ export class WorkspaceService {
     this.remoteChecks.add(key)
     try {
       const local = await this.snapshot(owner, input)
-      const result = await previewRemoteWorkspace(item.root.canonicalPath, local)
+      const source = await fetchRemoteWorkspace(item.root.canonicalPath)
       this.connection(owner, data.handle)
       if ((await this.snapshot(owner, input)).revision !== local.revision) { throw new WorkspaceError('FILE_CONFLICT') }
-      return result
+      this.connection(owner, data.handle)
+      const result = compareRemoteWorkspace(source.base, source.remote, workspaceBundle(local), local.workspace.id)
+      const checkId = randomUUID()
+      this.remotePreview = { checkId, handle: item.connection.handle, revision: local.revision, source }
+      return { ...result, checkId, localRevision: local.revision }
+    } finally { this.remoteChecks.delete(key) }
+  }
+
+  applyRemote(owner: WorkspaceOwner, input: unknown) {
+    const task = this.commitRemote(owner, input)
+    this.writes.add(task)
+    void task.finally(() => this.writes.delete(task)).catch(() => {})
+    return task
+  }
+
+  private async commitRemote(owner: WorkspaceOwner, input: unknown) {
+    const data = object(input, ['handle', 'checkId', 'operationId', 'apiId'])
+    const item = this.connection(owner, data.handle)
+    uuid(data.checkId); uuid(data.operationId)
+    if (data.apiId !== null) { uuid(data.apiId) }
+    const pending = this.remotePreview
+    if (!this.writer || !pending || pending.checkId !== data.checkId || pending.handle !== data.handle) {
+      throw new WorkspaceError('INVALID_REQUEST', '원격 변경을 다시 확인해 주세요.')
+    }
+    const key = item.connection.localFolderId
+    if (this.remoteChecks.has(key)) { throw new WorkspaceError('BUSY', '원격 변경을 처리하고 있습니다.') }
+    this.remoteChecks.add(key)
+    try {
+      let local = await this.snapshot(owner, { handle: data.handle })
+      if (local.revision !== pending.revision) { throw new WorkspaceError('FILE_CONFLICT') }
+      const plan = planRemoteApply(pending.source, local, data.apiId, pending.appliedManifest)
+      this.connection(owner, data.handle)
+      if (this.remotePreview !== pending) { throw new WorkspaceError('INVALID_REQUEST', '원격 변경을 다시 확인해 주세요.') }
+      if (plan.changes.length) {
+        const result = await this.writer.commit({ root: item.root, ...item.connection }, {
+          operationId: data.operationId, expectedRevision: local.revision, changes: plan.changes,
+        })
+        const updated = await this.snapshot(owner, { handle: data.handle })
+        if (updated.revision !== result.revision) { throw new WorkspaceError('FILE_CONFLICT') }
+        local = updated
+      }
+      this.connection(owner, data.handle)
+      const preview = compareRemoteWorkspace(pending.source.base, pending.source.remote, workspaceBundle(local), local.workspace.id)
+      const checkId = randomUUID()
+      if (this.remotePreview === pending) {
+        this.remotePreview = { ...pending, checkId, revision: local.revision, appliedManifest: plan.manifest }
+      }
+      return { preview: { ...preview, checkId, localRevision: local.revision }, snapshot: local }
     } finally { this.remoteChecks.delete(key) }
   }
 

@@ -104,9 +104,19 @@ try {
     const Service=process.mainModule.require(path.join(app.getAppPath(),'dist-electron','electron','workspace-service.cjs')).WorkspaceService
     workspaceSmoke.remotePreviewService=Service.prototype
     workspaceSmoke.originalPreview=Service.prototype.previewRemote
+    workspaceSmoke.originalApply=Service.prototype.applyRemote
+    workspaceSmoke.remoteSelection=[]
+    const initial=${JSON.stringify(remotePreview)}
+    const checkId=${JSON.stringify(randomUUID())}
     Service.prototype.previewRemote=async function(owner,input) {
-      await this.snapshot(owner,input)
-      return ${JSON.stringify(remotePreview)}
+      const snapshot=await this.snapshot(owner,input)
+      return {...initial,checkId,localRevision:snapshot.revision}
+    }
+    Service.prototype.applyRemote=async function(owner,input) {
+      const snapshot=await this.snapshot(owner,{handle:input.handle})
+      workspaceSmoke.remoteSelection.push(input.apiId)
+      return {snapshot,preview:{...initial,checkId,localRevision:snapshot.revision,
+        apis:initial.apis.filter(api=>!workspaceSmoke.remoteSelection.includes(api.id))}}
     }
     return true
   })()`)
@@ -118,11 +128,15 @@ try {
       assert.ok(labels[index].includes(change.name) && labels[index].includes(change.status))
     }
     assert.ok(labels[0].includes('로컬 파일과 충돌'))
+    assert.equal(await renderer.evaluate("document.querySelector('.workspace-remote-apply-all').disabled"), true)
     assert.equal(await renderer.evaluate("Boolean(document.querySelector('.workspace-remote-structure') && document.querySelector('.workspace-remote-environments'))"), true)
+    await click('.workspace-remote-apply-api[aria-label="새 API 반영"]')
+    await wait("document.querySelectorAll('.workspace-remote-api').length === 2")
+    assert.deepEqual(await main.evaluate('workspaceSmoke.remoteSelection'), [remotePreview.apis[1].id])
     await pressKey('Escape', 'Escape', 27)
     await wait("!document.querySelector('.workspace-remote-dialog')")
   } finally {
-    await main.evaluate('workspaceSmoke.remotePreviewService.previewRemote=workspaceSmoke.originalPreview;true')
+    await main.evaluate('workspaceSmoke.remotePreviewService.previewRemote=workspaceSmoke.originalPreview;workspaceSmoke.remotePreviewService.applyRemote=workspaceSmoke.originalApply;true')
   }
   assert.deepEqual(await readFile(apiFile), beforeRemoteCheck)
   assert.equal(await readFile(path.join(folder, 'workspace.json'), 'utf8'), manifestBefore)
