@@ -176,6 +176,12 @@ export type RemoteWorkspacePreview = {
 }
 export type RemoteWorkspaceCheck = RemoteWorkspacePreview & { checkId: EntityId; localRevision: ContentHash }
 export type ApplyRemoteWorkspace = { handle: WorkspaceHandle; checkId: EntityId; operationId: EntityId; apiId: EntityId | null }
+export type GitLocalReview = {
+  head: string
+  revision: ContentHash
+  files: { path: string; status: 'Updated' | 'New' | 'Deleted' }[]
+}
+export type GitLocalDiff = { patch: string; truncated: boolean }
 
 export type DesktopDataApi = {
   workspace: {
@@ -183,6 +189,8 @@ export type DesktopDataApi = {
     create: (request: DesktopRequest<{ name: string }>) => Promise<DesktopResult<WorkspaceSelection>>
     previewRemote: (request: DesktopRequest<{ handle: WorkspaceHandle }>) => Promise<DesktopResult<RemoteWorkspaceCheck>>
     applyRemote: (request: DesktopRequest<ApplyRemoteWorkspace>) => Promise<DesktopResult<{ preview: RemoteWorkspaceCheck; snapshot: WorkspaceSnapshot }>>
+    reviewGitChanges: (request: DesktopRequest<{ handle: WorkspaceHandle }>) => Promise<DesktopResult<GitLocalReview>>
+    readGitDiff: (request: DesktopRequest<{ handle: WorkspaceHandle; path: string; head: string; revision: ContentHash }>) => Promise<DesktopResult<GitLocalDiff>>
     snapshot: (request: DesktopRequest<{ handle: WorkspaceHandle }>) => Promise<DesktopResult<WorkspaceSnapshot>>
     commit: (request: DesktopRequest<WorkspaceCommit>) => Promise<DesktopResult<CommittedWorkspace>>
     commitStatus: (request: DesktopRequest<{ handle: WorkspaceHandle; operationId: EntityId }>) => Promise<DesktopResult<CommitStatus>>

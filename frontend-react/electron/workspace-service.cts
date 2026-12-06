@@ -9,7 +9,7 @@ import type { WorkspaceRoot } from './workspace-files.cjs'
 import { validateApiEdit, WorkspaceError } from './workspace-format.cjs'
 import { WorkspaceWriter } from './workspace-writer.cjs'
 import { isHash } from './workspace-write-journal.cjs'
-import { compareRemoteWorkspace, fetchRemoteWorkspace, planRemoteApply, workspaceBundle, type RemoteWorkspaceSource } from './workspace-git.cjs'
+import { compareRemoteWorkspace, fetchRemoteWorkspace, planRemoteApply, readGitDiff, reviewGitChanges, workspaceBundle, type RemoteWorkspaceSource } from './workspace-git.cjs'
 import { stableJson } from './workspace-write-files.cjs'
 import { executeHttp } from './http-execution.cjs'
 import { responseFilename, writeResponseFile } from './http-response-file.cjs'
@@ -157,6 +157,27 @@ export class WorkspaceService {
   }
   private readonly remoteChecks = new Set<string>()
   private remotePreview?: { checkId: string; handle: string; revision: WorkspaceSnapshot['revision']; source: RemoteWorkspaceSource; appliedManifest?: string }
+
+  async reviewGitChanges(owner: WorkspaceOwner, input: unknown) {
+    const data = object(input, ['handle'])
+    const item = this.connection(owner, data.handle)
+    const snapshot = await this.snapshot(owner, input)
+    const result = await reviewGitChanges(item.root.canonicalPath, snapshot)
+    this.connection(owner, data.handle)
+    return result
+  }
+
+  async readGitDiff(owner: WorkspaceOwner, input: unknown) {
+    const data = object(input, ['handle', 'path', 'head', 'revision'])
+    text(data.path); text(data.head)
+    if (!isHash(data.revision)) { throw new WorkspaceError('INVALID_REQUEST') }
+    const item = this.connection(owner, data.handle)
+    const snapshot = await this.snapshot(owner, { handle: data.handle })
+    if (snapshot.revision !== data.revision) { throw new WorkspaceError('FILE_CONFLICT') }
+    const result = await readGitDiff(item.root.canonicalPath, snapshot, data.path, data.head)
+    this.connection(owner, data.handle)
+    return result
+  }
 
   async previewRemote(owner: WorkspaceOwner, input: unknown) {
     const data = object(input, ['handle'])

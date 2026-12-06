@@ -1,15 +1,17 @@
 import { execFile } from 'node:child_process'
-import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { devNull, tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import type { RemoteWorkspacePreview, WorkspaceCommit, WorkspaceSnapshot } from '../src/types/desktopData.js'
+import type { GitLocalDiff, GitLocalReview, RemoteWorkspacePreview, WorkspaceCommit, WorkspaceSnapshot } from '../src/types/desktopData.js'
 import { validateWorkspaceBundle, WorkspaceError, WORKSPACE_LIMITS } from './workspace-format.cjs'
 import { stableJson } from './workspace-write-files.cjs'
 
 const execute = promisify(execFile)
 const commitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 const managedPath = /^(?:workspace\.json|(?:apis|environments)\/[0-9a-f-]{36}\.json)$/
+const gitDiffLimit = 96 * 1024
 type Bundle = Record<string, string>
 export type RemoteWorkspaceSource = { base: Bundle; remote: Bundle }
 type Manifest = {
@@ -41,21 +43,81 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
   return stdout
 }
 
-async function readTree(directory: string, commit: string): Promise<Bundle> {
+async function listTree(directory: string, commit: string): Promise<Map<string, string>> {
   if (!commitId.test(commit)) { throw new WorkspaceError('INVALID_REQUEST') }
   const entries = (await git(directory, 'ls-tree', '-rz', commit, '--', 'workspace.json', 'apis', 'environments')).split('\0').filter(Boolean)
   if (entries.length > WORKSPACE_LIMITS.files) { throw new WorkspaceError('PAYLOAD_TOO_LARGE') }
-  const files: Bundle = {}
-  let total = 0
-  for (const entry of entries) {
+  return new Map(entries.map(entry => {
     const match = /^(100644|100755) blob ([0-9a-f]+)\t(.+)$/.exec(entry)
     if (!match || !commitId.test(match[2]) || !managedPath.test(match[3])) { throw new WorkspaceError('DOCUMENT_INVALID') }
-    const json = await git(directory, 'cat-file', 'blob', match[2])
+    return [match[3], match[2]]
+  }))
+}
+
+async function readTree(directory: string, commit: string): Promise<Bundle> {
+  const files: Bundle = {}
+  let total = 0
+  for (const [name, blob] of await listTree(directory, commit)) {
+    const json = await git(directory, 'cat-file', 'blob', blob)
     total += Buffer.byteLength(json)
     if (total > WORKSPACE_LIMITS.totalBytes) { throw new WorkspaceError('PAYLOAD_TOO_LARGE') }
-    files[match[3]] = json
+    files[name] = json
   }
   return files
+}
+
+async function localGitHead(root: string): Promise<string> {
+  try {
+    const directory = path.join(root, '.git')
+    const stat = await lstat(directory)
+    if (!stat.isDirectory() || stat.isSymbolicLink()) { throw new WorkspaceError('PATH_NOT_ALLOWED') }
+    const head = (await git(root, 'rev-parse', '--verify', 'HEAD')).trim()
+    if (commitId.test(head)) { return head }
+  } catch (error) {
+    if (error instanceof WorkspaceError) { throw error }
+  }
+  throw new WorkspaceError('INVALID_REQUEST', '커밋 이력이 있는 Git 작업 폴더를 열어 주세요.')
+}
+
+/** Git index 대신 마지막 커밋과 현재 공유 파일을 비교하여 개인 파일과 외부 스테이징을 제외합니다. */
+export async function reviewGitChanges(root: string, snapshot: WorkspaceSnapshot): Promise<GitLocalReview> {
+  const head = await localGitHead(root)
+  const tree = await listTree(root, head)
+  const files = workspaceBundle(snapshot)
+  const review: GitLocalReview['files'] = []
+  for (const name of new Set([...tree.keys(), ...Object.keys(files)])) {
+    const blob = tree.get(name)
+    const content = files[name]
+    if (!blob) { review.push({ path: name, status: 'New' }); continue }
+    if (content === undefined) { review.push({ path: name, status: 'Deleted' }); continue }
+    const hash = createHash(blob.length === 64 ? 'sha256' : 'sha1')
+      .update(`blob ${Buffer.byteLength(content)}\0`).update(content).digest('hex')
+    if (hash !== blob) { review.push({ path: name, status: 'Updated' }) }
+  }
+  return { head, revision: snapshot.revision, files: review }
+}
+
+/** Diff의 입력은 마지막 커밋의 blob과 이미 검증한 공유 JSON입니다. */
+export async function readGitDiff(root: string, snapshot: WorkspaceSnapshot, name: string, head: string): Promise<GitLocalDiff> {
+  if (!managedPath.test(name)) { throw new WorkspaceError('INVALID_REQUEST') }
+  if (head !== await localGitHead(root)) { throw new WorkspaceError('FILE_CONFLICT') }
+  const blob = (await listTree(root, head)).get(name)
+  const before = blob ? await git(root, 'cat-file', 'blob', blob) : ''
+  const after = workspaceBundle(snapshot)[name] ?? ''
+  if (before === after) { return { patch: '', truncated: false } }
+  const directory = await mkdtemp(path.join(tmpdir(), 'apidoc-git-diff-'))
+  try {
+    await Promise.all([writeFile(path.join(directory, 'before'), before), writeFile(path.join(directory, 'after'), after)])
+    let patch = ''
+    try {
+      patch = await git(directory, 'diff', '--no-index', '--no-ext-diff', '--no-textconv', '--no-color', '--', 'before', 'after')
+    } catch (error) {
+      const result = error as { code?: unknown; stdout?: unknown }
+      if (result.code !== 1 || typeof result.stdout !== 'string') { throw new WorkspaceError('FILE_READ_FAILED', '파일 차이를 표시할 수 없습니다.') }
+      patch = result.stdout
+    }
+    return { patch: patch.slice(0, gitDiffLimit), truncated: patch.length > gitDiffLimit }
+  } finally { await rm(directory, { recursive: true, force: true }).catch(() => {}) }
 }
 
 /** 공통 기준에 비해 원격에서 바뀌었으며 로컬 파일에 아직 없는 변경을 추출합니다. */

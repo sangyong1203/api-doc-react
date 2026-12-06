@@ -22,6 +22,7 @@ import { applyPayload, copyPayload, type PayloadPreset } from '@/features/payloa
 import { ResponseViewer } from '@/features/request-runner/components/ResponseViewer'
 import { WorkspaceTabs } from '@/features/workspace/components/WorkspaceTabs'
 import { RemoteChangesDialog } from '@/features/workspace/components/RemoteChangesDialog'
+import { GitLocalReviewDialog } from '@/features/workspace/components/GitLocalReviewDialog'
 import { WorkspacePicker } from '@/features/workspace/components/WorkspacePicker'
 import { EnvironmentPicker } from '@/features/environments/components/EnvironmentPicker'
 import type { Environment, EnvironmentSecretEdit } from '@/features/environments/types'
@@ -166,6 +167,8 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
   const initialRequests = loaded?.requests ?? (workspace.id === INITIAL_WORKSPACE.id ? SAMPLE_REQUESTS : [])
   const [documentOpen, setDocumentOpen] = useState(false)
   const [remoteChangesOpen, setRemoteChangesOpen] = useState(false)
+  const [gitLocalReviewOpen, setGitLocalReviewOpen] = useState(false)
+  const gitLocalReviewTrigger = useRef<HTMLButtonElement>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyByApi, setHistoryByApi] = useState<Record<string, ApiSaveHistory[]>>({})
   const [storedHistory, setStoredHistory] = useState<SaveHistorySummary[]>([])
@@ -1079,6 +1082,8 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
         {loaded && <Button className="workspace-remote-check" variant="outline" size="sm" onClick={() => { setRemoteChangesOpen(true) }}>
           원격 변경 확인
         </Button>}
+        {loaded && <Button ref={gitLocalReviewTrigger} className="workspace-git-local-trigger" variant="outline" size="sm"
+          onClick={() => { setGitLocalReviewOpen(true) }}>로컬 변경 검토</Button>}
         <EnvironmentPicker initialEnvironments={loaded?.environments} handle={loaded?.connection.handle}
           hasSecret={(environmentId, reference) => environmentSecrets.has(`${environmentId}:${reference}`)}
           onEnvironmentChange={setActiveEnvironment}
@@ -1170,6 +1175,8 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
       </div>
       {visible && remoteChangesOpen && handle && <RemoteChangesDialog handle={handle} onApply={applyRemoteChanges}
         onClose={() => { setRemoteChangesOpen(false) }} />}
+      {visible && gitLocalReviewOpen && handle && <GitLocalReviewDialog handle={handle} trigger={gitLocalReviewTrigger}
+        onClose={() => { setGitLocalReviewOpen(false) }} />}
       <AlertDialog open={Boolean(confirmation)} onOpenChange={(open) => { if (!open) { setConfirmation(null) } }}>
         <AlertDialogContent className="workspace-confirmation-dialog" onCloseAutoFocus={(event) => {
           const trigger = tabCloseFocus.current

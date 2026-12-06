@@ -1,19 +1,55 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { promisify } from 'node:util'
 
 const require = createRequire(import.meta.url)
-const { compareRemoteWorkspace } = require('../dist-electron/electron/workspace-git.cjs')
+const { compareRemoteWorkspace, readGitDiff, reviewGitChanges } = require('../dist-electron/electron/workspace-git.cjs')
+const { selectWorkspaceRoot, readWorkspaceSnapshot } = require('../dist-electron/electron/workspace-files.cjs')
 const { WorkspaceService } = require('../dist-electron/electron/workspace-service.cjs')
 const { WorkspaceWriter } = require('../dist-electron/electron/workspace-writer.cjs')
 const { openPersonalDatabase } = require('../dist-electron/electron/personal-database.cjs')
 const { managedApi } = require('../dist-electron/src/types/desktopData.js')
 const samples = JSON.parse(await readFile(new URL('../../doc/storage-v1.samples.json', import.meta.url), 'utf8'))
 const encode = files => Object.fromEntries(Object.entries(files).map(([key, value]) => [key, JSON.stringify(value)]))
+
+test('로컬 변경 검토는 공유 파일만 반환하고 기존 스테이징과 작업 폴더를 유지한다', async () => {
+  const { original, updatedPath } = remoteFixture()
+  const root = await mkdtemp(path.join(tmpdir(), 'apidoc-local-review-'))
+  const git = (...args) => promisify(execFile)('git', ['-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+    '-c', 'commit.gpgSign=false', '-c', 'core.autocrlf=false', ...args])
+  try {
+    for (const [name, file] of Object.entries(original)) {
+      const target = path.join(root, name)
+      await mkdir(path.dirname(target), { recursive: true })
+      await writeFile(target, JSON.stringify(file, null, 2) + '\n')
+    }
+    await git('init', '-b', 'main')
+    await git('add', '.')
+    await git('commit', '-m', 'baseline')
+    await writeFile(path.join(root, 'notes.txt'), 'unrelated')
+    await git('add', '--', 'notes.txt')
+    const changed = JSON.stringify({ ...original[updatedPath], url: '/review-change' }, null, 2) + '\n'
+    await writeFile(path.join(root, updatedPath), changed)
+    const source = await selectWorkspaceRoot(root)
+    const snapshot = await readWorkspaceSnapshot(source)
+    const beforeStatus = (await git('status', '--porcelain')).stdout
+    const review = await reviewGitChanges(root, snapshot)
+    assert.deepEqual(review.files, [{ path: updatedPath, status: 'Updated' }])
+    const diff = await readGitDiff(root, snapshot, updatedPath, review.head)
+    assert.ok(diff.patch.includes('+  "url": "/review-change"'))
+    assert.equal(diff.truncated, false)
+    await assert.rejects(readGitDiff(root, snapshot, 'notes.txt', review.head), { code: 'INVALID_REQUEST' })
+    await assert.rejects(readGitDiff(root, snapshot, updatedPath, 'a'.repeat(40)), { code: 'FILE_CONFLICT' })
+    assert.equal((await git('status', '--porcelain')).stdout, beforeStatus)
+    assert.equal(await readFile(path.join(root, updatedPath), 'utf8'), changed)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
 
 function remoteFixture() {
   const original = samples.valid.find(item => item.name === 'main').files
