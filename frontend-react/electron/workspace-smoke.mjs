@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { Buffer } from 'node:buffer'
 import { once } from 'node:events'
 import { promisify } from 'node:util'
-import { mkdtemp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -267,10 +267,28 @@ try {
   const screenshot = await renderer.send('Page.captureScreenshot', { format: 'png' })
   await writeFile('out/workspace-smoke.png', Buffer.from(screenshot.data, 'base64'))
   const secondApi = snapshot.data.apis.find(api => api.id !== apiId)
-  const preferences = { openTabs: [{ apiId: secondApi.id, selectedPresetId: null }, { apiId, selectedPresetId: null }],
-    activeApiId: apiId, editorViews: [] }
+  const secondApiFile = path.join(folder, 'apis', `${secondApi.id}.json`)
+  const secondApiText = await readFile(secondApiFile, 'utf8')
+  const secondApiDocument = JSON.parse(secondApiText)
+  const removedPreset = { ...secondApiDocument.presets[0], id: randomUUID(), name: '삭제될 입력 세트' }
+  const removedApiId = randomUUID()
+  const removedApiFile = path.join(folder, 'apis', `${removedApiId}.json`)
+  const preferencesManifestFile = path.join(folder, 'workspace.json')
+  const preferencesManifest = await readFile(preferencesManifestFile, 'utf8')
+  const expandedManifest = JSON.parse(preferencesManifest)
+  expandedManifest.collections[0].apiIds.push(removedApiId)
+  await writeFile(removedApiFile, JSON.stringify({ ...secondApiDocument, id: removedApiId, name: '삭제될 API' }))
+  await writeFile(preferencesManifestFile, JSON.stringify(expandedManifest))
+  await writeFile(secondApiFile, JSON.stringify({ ...secondApiDocument, presets: [...secondApiDocument.presets, removedPreset] }))
+  const preferences = { openTabs: [{ apiId: secondApi.id, selectedPresetId: removedPreset.id }, { apiId: removedApiId, selectedPresetId: null }, { apiId, selectedPresetId: null }],
+    activeApiId: apiId, editorViews: [{ apiId, bodyView: 'json' }] }
   const savedPreferences = await renderer.evaluate(`window.apidocDesktop.personal.editorPreferences({requestId:${JSON.stringify(randomUUID())},payload:{handle:${JSON.stringify(oldHandle)},settings:${JSON.stringify(preferences)}}})`)
   assert.equal(savedPreferences.ok, true)
+  assert.equal(savedPreferences.data.openTabs[0].selectedPresetId, removedPreset.id)
+  assert.equal(savedPreferences.data.openTabs[1].apiId, removedApiId)
+  await writeFile(preferencesManifestFile, preferencesManifest)
+  await unlink(removedApiFile)
+  await writeFile(secondApiFile, secondApiText)
   await renderer.send('Page.reload')
   await wait(`Boolean(window.apidocDesktop?.workspace && document.querySelector(${JSON.stringify(`${visible} .url-input`)}))`)
   const stale = await renderer.evaluate(`window.apidocDesktop.workspace.snapshot({requestId:${JSON.stringify(randomUUID())},payload:{handle:${JSON.stringify(oldHandle)}}})`)
@@ -279,9 +297,21 @@ try {
   const tabOrder = await renderer.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${visible} .workspace-tab-select`)})].map(tab=>tab.textContent.trim())`)
   assert.deepEqual(tabOrder, [secondApi, snapshot.data.apis.find(api => api.id === apiId)].map(api => JSON.parse(api.json).name))
   assert.equal(await renderer.evaluate(`document.querySelector(${JSON.stringify(`${visible} .workspace-tab-select[data-state=active]`)})?.textContent.trim()`), tabOrder[1])
+  await click(`${visible} .request-section-trigger[id$="-trigger-body"]`)
+  // 이 샘플의 비활성 필드에는 숫자로 변환할 수 없는 값이 있어 필드 보기로 복원합니다.
+  await wait(`document.querySelector('${visible} .body-editor .view-tabs-trigger[id$="-trigger-fields"]')?.getAttribute('data-state') === 'active'`)
   await renderer.evaluate(`document.querySelector('${visible} .workspace-tab-select[data-state="active"]').focus();true`)
   await pressKey('ArrowLeft', 'ArrowLeft', 37)
   await wait(`document.activeElement.matches('.workspace-tab-select') && document.activeElement.textContent.trim()===${JSON.stringify(tabOrder[0])}`)
+  const secondApiPreset = secondApiDocument.presets.find(preset => preset.id === secondApiDocument.defaultPresetId)
+  await wait(`document.querySelector('${visible} .payload-picker')?.textContent.trim() === ${JSON.stringify(secondApiPreset.name)}`)
+  await main.evaluate(`workspaceSmoke.choices.push(${JSON.stringify(folder)});true`)
+  // 같은 프레임에서 다시 열면 화면이 사용 중인 핸들이 반환됩니다.
+  const inspection = await renderer.evaluate(`window.apidocDesktop.workspace.open({requestId:crypto.randomUUID(),payload:{source:'dialog'}})`)
+  assert.equal(inspection.data.status, 'opened')
+  const inspectionHandle = JSON.stringify(inspection.data.connection.handle)
+  await wait(`window.apidocDesktop.personal.editorPreferences({requestId:crypto.randomUUID(),payload:{handle:${inspectionHandle}}})
+    .then(result => result.ok && result.data?.activeApiId === ${JSON.stringify(secondApi.id)} && result.data.openTabs[0]?.selectedPresetId === ${JSON.stringify(secondApiPreset.id)})`)
   await pressKey('ArrowRight', 'ArrowRight', 39)
   await wait(`document.querySelector(${JSON.stringify(`${visible} .url-input`)})?.value==='/edited-during-save'`)
   assert.equal(await renderer.evaluate(`document.querySelector(${JSON.stringify(`${visible} .request-save`)})?.disabled`), true)
@@ -598,6 +628,12 @@ try {
   const savedJson = await saveBody('json')
   const jsonField = savedJson.saved.request.body.json.find(field => field.name === 'code')
   assert.equal(savedJson.values.body.fields[jsonField.id], '42')
+  await renderer.send('Page.reload')
+  await wait(`document.querySelector('${visible} .workspace-storage-badge')?.textContent === '샘플 · 메모리'`)
+  await openFolder(folder)
+  await wait(`document.querySelector('${visible} .url-input')?.value === ${JSON.stringify(editorUrl)}`)
+  await click(sectionButton('body'))
+  await wait(`document.querySelector(${JSON.stringify(jsonBody)})?.textContent.includes('"code": 42')`)
   await selectOption(formatTrigger, '텍스트')
   const plainText = '  첫 줄\n두 번째 줄 + &  '
   await input(`${visible} .body-text-input`, plainText)

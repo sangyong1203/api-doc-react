@@ -13,7 +13,7 @@ import { Tabs, TabsContent } from '@/components/ui/tabs'
 import { CollectionSidebar } from '@/features/collections/components/CollectionSidebar'
 import { CollectionEditDialog } from '@/features/collections/components/CollectionEditDialog'
 import type { CollectionDeleteTarget, CollectionDialogTarget, CollectionFormValues } from '@/features/collections/types'
-import { createMultipartParts, importBody, serializeBody, validateRequest, withDefaultBodyView } from '@/features/api-editor/requestSchema'
+import { createMultipartParts, importBody, validateRequest, withDefaultBodyView } from '@/features/api-editor/requestSchema'
 import { prepareRequest } from '@/features/api-editor/requestVariables'
 import { RequestEditor } from '@/features/api-editor/components/RequestEditor'
 import { RequestToolbar } from '@/features/api-editor/components/RequestToolbar'
@@ -34,15 +34,8 @@ import { useAppCloseProtection } from '@/hooks/useAppCloseProtection'
 import { ExternalFileChangeDialog } from './ExternalFileChangeDialog'
 import { WorkspaceHeader } from './WorkspaceHeader'
 import { WorkspaceToasts } from './WorkspaceToasts'
-
-function createInitialPreset(request: SampleRequest): PayloadPreset {
-  return { id: `${request.id}-preset-1`, name: '입력 세트 1', description: '', values: copyPayload(request) }
-}
-
-function createTab(request: SampleRequest, preset = createInitialPreset(request)): WorkspaceTab {
-  const values = withDefaultBodyView(applyPayload(request, preset.values))
-  return { request: values, saved: values, selectedPresetId: preset.id, execution: { status: 'idle' }, requestSnapshot: null }
-}
+import { useWorkspaceEditorPreferences } from './useWorkspaceEditorPreferences'
+import { createInitialPreset, createTab, restoreEditorTabs } from './workspaceEditorTabs'
 
 function copyActiveFields(fields: RequestField[]): Array<Pick<RequestField, 'name' | 'value'>> {
   return fields
@@ -124,30 +117,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   const tabCloseFocus = useRef<HTMLButtonElement | null>(null)
   const [editTarget, setEditTarget] = useState<CollectionDialogTarget | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<CollectionDeleteTarget | null>(null)
-  const [tabs, setTabs] = useState<WorkspaceTab[]>(() => {
-    const settings = workspace.editorPreferences
-    if (!loaded || !settings) {
-      const first = initialRequests[0]
-      return first ? [createTab(first, loaded?.presetsByApi[first.id]?.find(p => p.id === loaded.defaultPresets[first.id]))] : []
-    }
-    return settings.openTabs.flatMap(({ apiId, selectedPresetId }) => {
-      const request = loaded.requests.find(item => item.id === apiId)
-      if (!request) { return [] }
-      const presets = loaded.presetsByApi[apiId] ?? []
-      const preset = presets.find(item => item.id === selectedPresetId)
-        ?? presets.find(item => item.id === loaded.defaultPresets[apiId]) ?? presets[0]
-      const tab = createTab(request, preset)
-      const view = settings.editorViews.find(item => item.apiId === apiId)?.bodyView
-      if (view !== 'json' || tab.request.bodyFormat !== 'json' || tab.request.bodyView !== 'fields') { return [tab] }
-      try {
-        const body = serializeBody(tab.request.schema?.body ?? [], tab.request.bodyValues ?? {})
-        const restored = { ...tab.request, bodyView: view, body }
-        return [{ ...tab, request: restored, saved: restored }]
-      } catch {
-        return [tab]
-      }
-    })
-  })
+  const [tabs, setTabs] = useState(() => restoreEditorTabs(initialRequests, loaded, workspace.editorPreferences))
   const [activeId, setActiveId] = useState<string | null>(() => {
     const savedId = workspace.editorPreferences?.activeApiId
     return tabs.some(tab => tab.request.id === savedId) ? savedId ?? null : tabs[0]?.request.id ?? null
@@ -187,25 +157,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   }, [])
 
   const handle = loaded?.connection.handle
-  const [editorPreferencesError, setEditorPreferencesError] = useState<string | null>(workspace.editorPreferencesWarning ?? null)
-  const editorSettings = JSON.stringify({
-    openTabs: tabs.slice(0, 200).map(tab => ({ apiId: tab.request.id, selectedPresetId: tab.selectedPresetId })),
-    activeApiId: activeId,
-    editorViews: tabs.slice(0, 200).flatMap(tab => tab.request.bodyView ? [{ apiId: tab.request.id, bodyView: tab.request.bodyView }] : []),
-  } satisfies EditorPreferences)
-  const lastEditorSettings = useRef(editorSettings)
-  useEffect(() => {
-    const personal = window.apidocDesktop?.personal
-    if (!handle || !personal || lastEditorSettings.current === editorSettings) { return }
-    lastEditorSettings.current = editorSettings
-    void personal.editorPreferences({
-      requestId: crypto.randomUUID(), payload: { handle, settings: JSON.parse(editorSettings) as EditorPreferences },
-    }).then(result => {
-      if (lastEditorSettings.current === editorSettings) {
-        setEditorPreferencesError(result.ok ? null : `탭 설정을 저장하지 못했습니다. ${result.error.message} 현재 편집은 유지됩니다.`)
-      }
-    })
-  }, [editorSettings, handle])
+  const editorPreferencesError = useWorkspaceEditorPreferences(handle, tabs, activeId, workspace.editorPreferencesWarning)
 
   useEffect(() => {
     const desktop = window.apidocDesktop?.workspace
