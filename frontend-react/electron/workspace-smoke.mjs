@@ -87,6 +87,47 @@ try {
   assert.equal(await renderer.evaluate(`document.querySelector(${JSON.stringify(`${visible} .request-save`)})?.disabled`), true)
   assert.equal(await renderer.evaluate(`document.querySelector(${JSON.stringify(`${visible} .request-send`)})?.disabled`), false)
   assert.equal(await renderer.evaluate(`document.querySelectorAll(${JSON.stringify(`${visible} .collection-request`)}).length`), 2)
+  const beforeRemoteCheck = await readFile(apiFile)
+  await click(`${visible} .workspace-remote-check`)
+  await click('.workspace-remote-fetch')
+  await wait("document.querySelector('.workspace-remote-error[role=alert]')?.textContent.includes('원격 Git 변경을 확인할 수 없습니다')")
+  // 정상 응답은 고정된 fixture로 대체하고 실제 Main·Preload를 거쳐 목록 렌더링을 확인합니다.
+  const remotePreview = {
+    apis: [{ id: apiId, name: '기존 API', status: 'Updated', conflict: true },
+      { id: randomUUID(), name: '새 API', status: 'New', conflict: false },
+      { id: randomUUID(), name: '삭제 API', status: 'Deleted', conflict: false }],
+    workspaceChanged: true, environmentChanged: true,
+  }
+  await main.evaluate(`(()=>{
+    const {app}=process.mainModule.require('electron')
+    const path=process.mainModule.require('node:path')
+    const Service=process.mainModule.require(path.join(app.getAppPath(),'dist-electron','electron','workspace-service.cjs')).WorkspaceService
+    workspaceSmoke.remotePreviewService=Service.prototype
+    workspaceSmoke.originalPreview=Service.prototype.previewRemote
+    Service.prototype.previewRemote=async function(owner,input) {
+      await this.snapshot(owner,input)
+      return ${JSON.stringify(remotePreview)}
+    }
+    return true
+  })()`)
+  try {
+    await click('.workspace-remote-fetch')
+    await wait("document.querySelectorAll('.workspace-remote-api').length === 3")
+    const labels = await renderer.evaluate("[...document.querySelectorAll('.workspace-remote-api')].map(row=>row.textContent)")
+    for (const [index, change] of remotePreview.apis.entries()) {
+      assert.ok(labels[index].includes(change.name) && labels[index].includes(change.status))
+    }
+    assert.ok(labels[0].includes('로컬 파일과 충돌'))
+    assert.equal(await renderer.evaluate("Boolean(document.querySelector('.workspace-remote-structure') && document.querySelector('.workspace-remote-environments'))"), true)
+    await pressKey('Escape', 'Escape', 27)
+    await wait("!document.querySelector('.workspace-remote-dialog')")
+  } finally {
+    await main.evaluate('workspaceSmoke.remotePreviewService.previewRemote=workspaceSmoke.originalPreview;true')
+  }
+  assert.deepEqual(await readFile(apiFile), beforeRemoteCheck)
+  assert.equal(await readFile(path.join(folder, 'workspace.json'), 'utf8'), manifestBefore)
+  assert.equal(await renderer.evaluate(`document.querySelectorAll('${visible} .collection-request').length`), 2)
+  console.log('Remote preview UI passed: failed check, status list and conflict labels, unchanged files and API sidebar.')
   await mkdir('out', { recursive: true })
   const loadedCapture = await renderer.send('Page.captureScreenshot', { format: 'png' })
   await writeFile('out/workspace-loaded-smoke.png', Buffer.from(loadedCapture.data, 'base64'))
