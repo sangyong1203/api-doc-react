@@ -49,7 +49,7 @@ function commitStatus(value: unknown): boolean {
     && errorCodes.has(String(value.error.code)) && typeof value.error.message === 'string' && value.error.message.length <= 512
 }
 /** 고정 채널만 호출하고 응답의 추적 ID·형식을 확인합니다. 네이티브 선택 대기에는 timeout을 두지 않습니다. */
-async function workspaceCall<T>(channel: 'workspace:open' | 'workspace:create' | 'workspace:snapshot' | 'workspace:preview-remote' | 'workspace:apply-remote' | 'workspace:review-git-changes' | 'workspace:read-git-diff' | 'workspace:release' | 'workspace:commit' | 'workspace:commit-status' | 'personal:history' | 'personal:history-entry' | 'personal:environment-selection' | 'personal:editor-preferences' | 'http:execute' | 'http:cancel' | 'http:save-response' | 'document:save-xlsx', request: DesktopRequest<unknown>, validate: (value: unknown) => boolean): Promise<DesktopResult<T>> {
+async function workspaceCall<T>(channel: 'workspace:open' | 'workspace:create' | 'workspace:snapshot' | 'workspace:preview-remote' | 'workspace:apply-remote' | 'workspace:review-git-changes' | 'workspace:read-git-diff' | 'workspace:commit-git-changes' | 'workspace:release' | 'workspace:commit' | 'workspace:commit-status' | 'personal:history' | 'personal:history-entry' | 'personal:environment-selection' | 'personal:editor-preferences' | 'http:execute' | 'http:cancel' | 'http:save-response' | 'document:save-xlsx', request: DesktopRequest<unknown>, validate: (value: unknown) => boolean): Promise<DesktopResult<T>> {
   const requestId = plain(request) && uuid(request.requestId) ? request.requestId : crypto.randomUUID()
   const fail = (code: 'INVALID_REQUEST' | 'IPC_UNAVAILABLE' | 'IPC_TIMEOUT'): DesktopResult<T> => ({ requestId, ok: false, error: { code, message: code === 'INVALID_REQUEST' ? '작업 폴더 요청을 확인해 주세요.' : code === 'IPC_TIMEOUT' ? '작업 폴더 응답을 확인할 수 없습니다. 다시 조회해 주세요.' : '작업 폴더 연결을 확인할 수 없습니다.' } })
   if (!plain(request) || !keys(request, ['requestId', 'payload']) || !uuid(request.requestId)) { return fail('INVALID_REQUEST') }
@@ -97,6 +97,9 @@ const workspaceBridge: DesktopBridge['workspace'] = {
   readGitDiff: request => workspaceCall('workspace:read-git-diff', request, value => plain(value)
     && keys(value, ['patch', 'truncated']) && typeof value.patch === 'string' && value.patch.length <= 96 * 1024
     && typeof value.truncated === 'boolean'),
+  commitGitChanges: request => workspaceCall('workspace:commit-git-changes', request, value => plain(value)
+    && keys(value, ['commitId', 'indexUpdated']) && typeof value.commitId === 'string'
+    && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value.commitId) && typeof value.indexUpdated === 'boolean'),
   commit: request => workspaceCall('workspace:commit', request, committed),
   commitStatus: request => workspaceCall('workspace:commit-status', request, commitStatus),
   release: request => workspaceCall('workspace:release', request, value => value === null),

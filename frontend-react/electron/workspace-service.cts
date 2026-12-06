@@ -9,7 +9,7 @@ import type { WorkspaceRoot } from './workspace-files.cjs'
 import { validateApiEdit, WorkspaceError } from './workspace-format.cjs'
 import { WorkspaceWriter } from './workspace-writer.cjs'
 import { isHash } from './workspace-write-journal.cjs'
-import { compareRemoteWorkspace, fetchRemoteWorkspace, planRemoteApply, readGitDiff, reviewGitChanges, workspaceBundle, type RemoteWorkspaceSource } from './workspace-git.cjs'
+import { commitGitSelection, compareRemoteWorkspace, fetchRemoteWorkspace, planRemoteApply, readGitDiff, reviewGitChanges, workspaceBundle, type RemoteWorkspaceSource } from './workspace-git.cjs'
 import { stableJson } from './workspace-write-files.cjs'
 import { executeHttp } from './http-execution.cjs'
 import { responseFilename, writeResponseFile } from './http-response-file.cjs'
@@ -177,6 +177,31 @@ export class WorkspaceService {
     const result = await readGitDiff(item.root.canonicalPath, snapshot, data.path, data.head)
     this.connection(owner, data.handle)
     return result
+  }
+
+  commitGitChanges(owner: WorkspaceOwner, input: unknown) {
+    const task = this.commitSelectedGitFiles(owner, input)
+    this.writes.add(task)
+    void task.finally(() => this.writes.delete(task)).catch(() => {})
+    return task
+  }
+
+  private async commitSelectedGitFiles(owner: WorkspaceOwner, input: unknown) {
+    const data = object(input, ['handle', 'head', 'revision', 'paths', 'message'])
+    text(data.head); text(data.message)
+    if (!isHash(data.revision) || !Array.isArray(data.paths) || data.paths.some(name => typeof name !== 'string')) {
+      throw new WorkspaceError('INVALID_REQUEST')
+    }
+    const item = this.connection(owner, data.handle)
+    const key = item.connection.localFolderId
+    if (this.remoteChecks.has(key)) { throw new WorkspaceError('BUSY', 'Git 작업이 진행 중입니다.') }
+    this.remoteChecks.add(key)
+    try {
+      const snapshot = await this.snapshot(owner, { handle: data.handle })
+      if (snapshot.revision !== data.revision) { throw new WorkspaceError('FILE_CONFLICT') }
+      this.connection(owner, data.handle)
+      return await commitGitSelection(item.root.canonicalPath, snapshot, data.head, data.paths, data.message)
+    } finally { this.remoteChecks.delete(key) }
   }
 
   async previewRemote(owner: WorkspaceOwner, input: unknown) {

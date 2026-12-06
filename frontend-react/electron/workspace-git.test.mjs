@@ -9,7 +9,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 
 const require = createRequire(import.meta.url)
-const { compareRemoteWorkspace, readGitDiff, reviewGitChanges } = require('../dist-electron/electron/workspace-git.cjs')
+const { commitGitSelection, compareRemoteWorkspace, readGitDiff, reviewGitChanges } = require('../dist-electron/electron/workspace-git.cjs')
 const { selectWorkspaceRoot, readWorkspaceSnapshot } = require('../dist-electron/electron/workspace-files.cjs')
 const { WorkspaceService } = require('../dist-electron/electron/workspace-service.cjs')
 const { WorkspaceWriter } = require('../dist-electron/electron/workspace-writer.cjs')
@@ -30,6 +30,8 @@ test('로컬 변경 검토는 공유 파일만 반환하고 기존 스테이징�
       await writeFile(target, JSON.stringify(file, null, 2) + '\n')
     }
     await git('init', '-b', 'main')
+    await git('config', '--local', 'user.name', 'API Doc Test')
+    await git('config', '--local', 'user.email', 'apidoc@example.invalid')
     await git('add', '.')
     await git('commit', '-m', 'baseline')
     await writeFile(path.join(root, 'notes.txt'), 'unrelated')
@@ -48,6 +50,30 @@ test('로컬 변경 검토는 공유 파일만 반환하고 기존 스테이징�
     await assert.rejects(readGitDiff(root, snapshot, updatedPath, 'a'.repeat(40)), { code: 'FILE_CONFLICT' })
     assert.equal((await git('status', '--porcelain')).stdout, beforeStatus)
     assert.equal(await readFile(path.join(root, updatedPath), 'utf8'), changed)
+    await assert.rejects(commitGitSelection(root, snapshot, review.head, [updatedPath], 'Only the selected API'),
+      error => error.code === 'FILE_CONFLICT' && error.message.includes('스테이징'))
+    assert.equal((await git('status', '--porcelain')).stdout, beforeStatus)
+    await git('restore', '--staged', '--', 'notes.txt')
+
+    const { removedPath: otherPath, added } = remoteFixture()
+    const newPath = `apis/${added.id}.json`
+    await writeFile(path.join(root, newPath), JSON.stringify(added))
+    const manifestPath = path.join(root, 'workspace.json')
+    const manifest = structuredClone(original['workspace.json'])
+    manifest.collections[0].apiIds.push(added.id)
+    await writeFile(manifestPath, JSON.stringify(manifest))
+    await writeFile(path.join(root, otherPath), JSON.stringify({ ...original[otherPath], url: '/other-edit' }))
+    const updatedSnapshot = await readWorkspaceSnapshot(source)
+    await assert.rejects(commitGitSelection(root, updatedSnapshot, review.head, [newPath], 'Missing workspace manifest'), { code: 'DOCUMENT_INVALID' })
+    const committed = await commitGitSelection(root, updatedSnapshot, review.head, [updatedPath], 'Only the selected API')
+    assert.equal(committed.indexUpdated, true)
+    assert.equal((await git('rev-parse', 'HEAD')).stdout.trim(), committed.commitId)
+    assert.equal((await git('diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD')).stdout.trim(), updatedPath)
+    assert.equal((await git('diff', '--cached', '--name-only')).stdout, '')
+    assert.ok((await git('diff', '--name-only')).stdout.includes(otherPath))
+    assert.ok((await git('status', '--porcelain')).stdout.includes('?? notes.txt'))
+    assert.equal(await readFile(path.join(root, updatedPath), 'utf8'), changed)
+    await assert.rejects(commitGitSelection(root, updatedSnapshot, review.head, [otherPath], 'Stale review'), { code: 'FILE_CONFLICT' })
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 

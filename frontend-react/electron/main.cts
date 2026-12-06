@@ -59,7 +59,7 @@ function getWorkspaceService(): Promise<WorkspaceService> {
 }
 
 function registerWorkspaceIpc() {
-  for (const operation of ['previewRemote', 'applyRemote', 'reviewGitChanges', 'readGitDiff', 'open', 'create', 'snapshot', 'release', 'commit', 'commitStatus'] as const) {
+  for (const operation of ['previewRemote', 'applyRemote', 'reviewGitChanges', 'readGitDiff', 'commitGitChanges', 'open', 'create', 'snapshot', 'release', 'commit', 'commitStatus'] as const) {
     const channel = operation.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)
     ipcMain.handle(`workspace:${channel}`, (event, request: unknown) => {
       const trusted = !closeInProgress && isTrustedIpcSender(event, mainWindow?.webContents ?? null, devUrl)

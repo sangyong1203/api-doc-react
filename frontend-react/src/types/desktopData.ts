@@ -182,6 +182,7 @@ export type GitLocalReview = {
   files: { path: string; status: 'Updated' | 'New' | 'Deleted' }[]
 }
 export type GitLocalDiff = { patch: string; truncated: boolean }
+export type GitLocalCommit = { handle: WorkspaceHandle; head: string; revision: ContentHash; paths: string[]; message: string }
 
 export type DesktopDataApi = {
   workspace: {
@@ -191,6 +192,7 @@ export type DesktopDataApi = {
     applyRemote: (request: DesktopRequest<ApplyRemoteWorkspace>) => Promise<DesktopResult<{ preview: RemoteWorkspaceCheck; snapshot: WorkspaceSnapshot }>>
     reviewGitChanges: (request: DesktopRequest<{ handle: WorkspaceHandle }>) => Promise<DesktopResult<GitLocalReview>>
     readGitDiff: (request: DesktopRequest<{ handle: WorkspaceHandle; path: string; head: string; revision: ContentHash }>) => Promise<DesktopResult<GitLocalDiff>>
+    commitGitChanges: (request: DesktopRequest<GitLocalCommit>) => Promise<DesktopResult<{ commitId: string; indexUpdated: boolean }>>
     snapshot: (request: DesktopRequest<{ handle: WorkspaceHandle }>) => Promise<DesktopResult<WorkspaceSnapshot>>
     commit: (request: DesktopRequest<WorkspaceCommit>) => Promise<DesktopResult<CommittedWorkspace>>
     commitStatus: (request: DesktopRequest<{ handle: WorkspaceHandle; operationId: EntityId }>) => Promise<DesktopResult<CommitStatus>>

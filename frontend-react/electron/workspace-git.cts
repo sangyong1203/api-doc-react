@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, open, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { devNull, tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -26,11 +26,17 @@ export function workspaceBundle(snapshot: WorkspaceSnapshot): Bundle {
 }
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
+  return runGit(cwd, args)
+}
+
+async function runGit(cwd: string, args: string[], options: { index?: string; stdin?: string; author?: { name: string; email: string } } = {}): Promise<string> {
   // 원격 확인에는 사용자의 Git 설정, 인증 도우미 또는 저장소 훅을 사용하지 않습니다.
-  const { stdout } = await execute('git', [
+  const task = execute('git', [
+    '--no-replace-objects',
     '-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always',
     '-c', 'credential.helper=', '-c', 'http.followRedirects=false',
-    '-c', `core.hooksPath=${devNull}`, ...args,
+    '-c', `core.hooksPath=${devNull}`, '-c', 'commit.gpgSign=false',
+    '-c', 'core.splitIndex=false', '-c', 'core.sparseCheckout=false', '-c', 'core.fsmonitor=false', ...args,
   ], {
     cwd, windowsHide: true, encoding: 'utf8', timeout: 25_000,
     maxBuffer: WORKSPACE_LIMITS.fileBytes + 1,
@@ -38,8 +44,18 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
       PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
       TMP: process.env.TMP, TEMP: process.env.TEMP, TMPDIR: process.env.TMPDIR,
       GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
+      ...(options.index ? { GIT_INDEX_FILE: options.index } : {}),
+      ...(options.author ? {
+        GIT_AUTHOR_NAME: options.author.name, GIT_AUTHOR_EMAIL: options.author.email,
+        GIT_COMMITTER_NAME: options.author.name, GIT_COMMITTER_EMAIL: options.author.email,
+      } : {}),
     },
   })
+  if (options.stdin !== undefined) {
+    task.child.stdin?.on('error', () => { /* Git의 종료 결과에서 실패를 확인합니다. */ })
+    task.child.stdin?.end(options.stdin)
+  }
+  const { stdout } = await task
   return stdout
 }
 
@@ -95,6 +111,99 @@ export async function reviewGitChanges(root: string, snapshot: WorkspaceSnapshot
     if (hash !== blob) { review.push({ path: name, status: 'Updated' }) }
   }
   return { head, revision: snapshot.revision, files: review }
+}
+
+/** 확인된 JSON으로 임시 index를 만든 뒤 브랜치가 그대로일 때만 커밋을 연결합니다. */
+export async function commitGitSelection(root: string, snapshot: WorkspaceSnapshot, head: string, selected: string[], message: string) {
+  if (!commitId.test(head) || !selected.length || selected.length > WORKSPACE_LIMITS.files
+    || new Set(selected).size !== selected.length || selected.some(name => !managedPath.test(name))
+    || !message.trim() || message.includes('\0') || message.length > 4096) {
+    throw new WorkspaceError('INVALID_REQUEST', '공유 파일과 커밋 메시지를 확인해 주세요.')
+  }
+  const gitDir = path.join(root, '.git')
+  const lockPath = path.join(gitDir, 'index.lock')
+  let temporary: string | undefined
+  let lock: Awaited<ReturnType<typeof open>> | undefined
+  let lockOwned = false
+  let committed: string | undefined
+  try {
+    const review = await reviewGitChanges(root, snapshot)
+    if (review.head !== head) { throw new WorkspaceError('FILE_CONFLICT') }
+    const changed = new Set(review.files.map(file => file.path))
+    if (selected.some(name => !changed.has(name))) { throw new WorkspaceError('INVALID_REQUEST') }
+    const branch = (await git(root, 'symbolic-ref', 'HEAD')).trim()
+    if (!/^refs\/heads\//.test(branch)) { throw new WorkspaceError('INVALID_REQUEST', '이름이 있는 브랜치에서 커밋해 주세요.') }
+    const config = path.join(gitDir, 'config')
+    const configStat = await lstat(config)
+    if (!configStat.isFile() || configStat.isSymbolicLink() || configStat.size > 256 * 1024) { throw new WorkspaceError('PATH_NOT_ALLOWED') }
+    const author: { name: string; email: string } = { name: '', email: '' }
+    try {
+      author.name = (await git(root, 'config', '--file', config, '--no-includes', '--get', 'user.name')).trim()
+      author.email = (await git(root, 'config', '--file', config, '--no-includes', '--get', 'user.email')).trim()
+    } catch { throw new WorkspaceError('INVALID_REQUEST', '이 Git 저장소에 커밋 작성자 이름과 이메일을 설정해 주세요.') }
+    if (!author.name || !author.email || /[\r\n<>]/.test(author.name + author.email)) {
+      throw new WorkspaceError('INVALID_REQUEST', 'Git 커밋 작성자 이름과 이메일을 확인해 주세요.')
+    }
+    try { lock = await open(lockPath, 'wx', 0o600); lockOwned = true }
+    catch { throw new WorkspaceError('BUSY', '다른 Git 작업이 진행 중입니다. 끝난 뒤 다시 확인해 주세요.') }
+    // 실제 index는 락을 잡은 상태에서 읽기만 합니다. 기존 스테이징은 변경하지 않습니다.
+    try { await git(root, 'diff', '--cached', '--quiet', '--no-ext-diff', '--no-textconv', head, '--') }
+    catch (error) {
+      if ((error as { code?: unknown }).code === 1) {
+        throw new WorkspaceError('FILE_CONFLICT', '이미 스테이징된 변경이 있습니다. 기존 스테이징을 먼저 처리해 주세요.')
+      }
+      throw error
+    }
+    if (await localGitHead(root) !== head || (await git(root, 'symbolic-ref', 'HEAD')).trim() !== branch) { throw new WorkspaceError('FILE_CONFLICT') }
+    for (const name of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer']) {
+      const exists = await lstat(path.join(gitDir, name)).then(() => true, error => {
+        if (error.code === 'ENOENT') { return false }
+        throw error
+      })
+      if (exists) { throw new WorkspaceError('BUSY', '진행 중인 Git 병합 또는 이력 작업을 먼저 마쳐 주세요.') }
+    }
+    const baseline = await readTree(root, head)
+    const local = workspaceBundle(snapshot)
+    for (const name of selected) {
+      if (local[name] === undefined) { delete baseline[name] } else { baseline[name] = local[name] }
+    }
+    try {
+      if (validateWorkspaceBundle(baseline).id !== snapshot.workspace.id) { throw new Error('workspace id mismatch') }
+    } catch {
+      throw new WorkspaceError('DOCUMENT_INVALID', '선택한 파일만으로 공유 파일 구성이 완성되지 않습니다. 관련 workspace.json·API·환경 파일을 함께 선택해 주세요.')
+    }
+    temporary = await mkdtemp(path.join(tmpdir(), 'apidoc-git-commit-'))
+    const index = path.join(temporary, 'index')
+    await runGit(root, ['read-tree', head], { index })
+    for (const name of selected) {
+      if (local[name] === undefined) {
+        await runGit(root, ['update-index', '--force-remove', '--', name], { index })
+      } else {
+        const blob = (await runGit(root, ['hash-object', '-w', '--stdin'], { stdin: local[name] })).trim()
+        await runGit(root, ['update-index', '--add', '--cacheinfo', '100644', blob, name], { index })
+      }
+    }
+    const tree = (await runGit(root, ['write-tree'], { index })).trim()
+    const next = (await runGit(root, ['commit-tree', tree, '-p', head, '-F', '-'], { author, stdin: message.trim() })).trim()
+    if (!commitId.test(next)) { throw new WorkspaceError('INTERNAL_ERROR') }
+    await lock.writeFile(await readFile(index))
+    await lock.sync()
+    await lock.close()
+    lock = undefined
+    await git(root, 'update-ref', '-m', 'API Doc: local commit', branch, next, head)
+    committed = next
+    await rename(lockPath, path.join(gitDir, 'index'))
+    lockOwned = false
+    return { commitId: next, indexUpdated: true }
+  } catch (error) {
+    if (committed) { return { commitId: committed, indexUpdated: false } }
+    if (error instanceof WorkspaceError) { throw error }
+    throw new WorkspaceError('FILE_WRITE_FAILED', '로컬 Git 커밋을 완료하지 못했습니다. 저장소 상태를 확인해 주세요.')
+  } finally {
+    await lock?.close().catch(() => {})
+    if (lockOwned) { await rm(lockPath, { force: true }).catch(() => {}) }
+    if (temporary) { await rm(temporary, { recursive: true, force: true }).catch(() => {}) }
+  }
 }
 
 /** Diff의 입력은 마지막 커밋의 blob과 이미 검증한 공유 JSON입니다. */
