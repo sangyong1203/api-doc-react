@@ -22,6 +22,7 @@ import { applyPayload, copyPayload, type PayloadPreset } from '@/features/payloa
 import { ResponseViewer } from '@/features/request-runner/components/ResponseViewer'
 import { WorkspaceTabs } from '@/features/workspace/components/WorkspaceTabs'
 import { RemoteChangesDialog } from '@/features/workspace/components/RemoteChangesDialog'
+import { GitAuthDialog } from '@/features/workspace/components/GitAuthDialog'
 import { GitLocalReviewDialog } from '@/features/workspace/components/GitLocalReviewDialog'
 import { WorkspacePicker } from '@/features/workspace/components/WorkspacePicker'
 import { EnvironmentPicker } from '@/features/environments/components/EnvironmentPicker'
@@ -189,6 +190,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
   const [documentOpen, setDocumentOpen] = useState(false)
   const [remoteChangesOpen, setRemoteChangesOpen] = useState(false)
   const [gitLocalReviewOpen, setGitLocalReviewOpen] = useState(false)
+  const [gitAuthOpen, setGitAuthOpen] = useState(false)
   const gitLocalReviewTrigger = useRef<HTMLButtonElement>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyByApi, setHistoryByApi] = useState<Record<string, ApiSaveHistory[]>>({})
@@ -1137,6 +1139,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
         </Button>}
         {loaded && <Button ref={gitLocalReviewTrigger} className="workspace-git-local-trigger" variant="outline" size="sm"
           onClick={() => { setGitLocalReviewOpen(true) }}>로컬 변경 검토</Button>}
+        {visible && handle && <GitAuthDialog key={handle} handle={handle} open={gitAuthOpen} onOpenChange={setGitAuthOpen} />}
         <EnvironmentPicker initialEnvironments={loaded?.environments} handle={loaded?.connection.handle}
           hasSecret={(environmentId, reference) => environmentSecrets.has(`${environmentId}:${reference}`)}
           onEnvironmentChange={setActiveEnvironment}
@@ -1231,7 +1234,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
       {visible && gitLocalReviewOpen && handle && <GitLocalReviewDialog handle={handle} trigger={gitLocalReviewTrigger}
         onClose={() => { setGitLocalReviewOpen(false) }} />}
       <AlertDialog open={Boolean(visible && externalChange && externalChange.key !== dismissedExternalKey
-        && !busy && !editTarget && !deleteTarget && !confirmation && !documentOpen && !historyOpen && !remoteChangesOpen && !gitLocalReviewOpen)}
+        && !busy && !editTarget && !deleteTarget && !confirmation && !documentOpen && !historyOpen && !remoteChangesOpen && !gitLocalReviewOpen && !gitAuthOpen)}
         onOpenChange={(open) => { if (!open && externalChange) { setDismissedExternalKey(externalChange.key) } }}>
         <AlertDialogContent className="workspace-external-change"
           onOpenAutoFocus={() => { externalDialogReturnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null }}

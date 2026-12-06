@@ -9,7 +9,8 @@ import type { WorkspaceRoot } from './workspace-files.cjs'
 import { validateApiEdit, WorkspaceError } from './workspace-format.cjs'
 import { WorkspaceWriter } from './workspace-writer.cjs'
 import { isHash } from './workspace-write-journal.cjs'
-import { commitGitSelection, compareRemoteWorkspace, fetchRemoteWorkspace, planRemoteApply, prepareGitPush, readGitDiff, reviewGitChanges, workspaceBundle, type CheckedGitPush, type RemoteWorkspaceSource } from './workspace-git.cjs'
+import { commitGitSelection, compareRemoteWorkspace, fetchRemoteWorkspace, gitRemoteOrigin, planRemoteApply, prepareGitPush, readGitDiff, reviewGitChanges, workspaceBundle, type CheckedGitPush, type RemoteWorkspaceSource } from './workspace-git.cjs'
+import type { WorkspaceGitAuth } from './workspace-git-auth.cjs'
 import { stableJson } from './workspace-write-files.cjs'
 import { executeHttp } from './http-execution.cjs'
 import { responseFilename, writeResponseFile } from './http-response-file.cjs'
@@ -50,7 +51,8 @@ export class WorkspaceService {
   private readonly binaryResponses = new Map<string, { handle: string; bytes: Buffer; filename: string }>()
   private readonly results = new Map<string, CommittedWorkspace>()
   constructor(private readonly database: PersonalDatabase, private readonly selectFolder: (owner: WorkspaceOwner) => Promise<string | null>, private readonly isCurrent: (owner: WorkspaceOwner) => boolean,
-    private readonly writer?: WorkspaceWriter, private readonly chooseRecovery?: (owner: WorkspaceOwner, name: string) => Promise<RecoveryChoice>) {}
+    private readonly writer?: WorkspaceWriter, private readonly chooseRecovery?: (owner: WorkspaceOwner, name: string) => Promise<RecoveryChoice>,
+    private readonly gitAuth?: WorkspaceGitAuth) {}
   releaseOwner(windowId: number): void {
     for (const [handle, item] of this.connections) {
       if (item.owner.windowId === windowId) { this.releaseConnection(handle) }
@@ -157,8 +159,48 @@ export class WorkspaceService {
     return snapshot
   }
   private readonly remoteChecks = new Set<string>()
+  private readonly authorizeGit = async (origin: string) => this.gitAuth?.authorization(origin)
   private checkedPush?: { handle: string; checkId: string; target: CheckedGitPush }
   private remotePreview?: { checkId: string; handle: string; revision: WorkspaceSnapshot['revision']; source: RemoteWorkspaceSource; appliedManifest?: string }
+
+  async gitAuthStatus(owner: WorkspaceOwner, input: unknown) {
+    const data = object(input, ['handle'])
+    const item = this.connection(owner, data.handle)
+    const origin = await gitRemoteOrigin(item.root.canonicalPath)
+    const saved = await this.gitAuth?.isSaved(origin) ?? false
+    this.connection(owner, data.handle)
+    return { origin, saved }
+  }
+
+  updateGitAuth(owner: WorkspaceOwner, input: unknown) {
+    const task = this.changeGitAuth(owner, input)
+    this.writes.add(task)
+    void task.finally(() => this.writes.delete(task)).catch(() => {})
+    return task
+  }
+
+  private async changeGitAuth(owner: WorkspaceOwner, input: unknown) {
+    const data = object(input, ['handle', 'origin', 'credentials'])
+    const item = this.connection(owner, data.handle)
+    const key = item.connection.localFolderId
+    const auth = this.gitAuth
+    if (!auth) { throw new WorkspaceError('FILE_WRITE_FAILED', 'OS 암호화 저장소를 사용할 수 없습니다.') }
+    if (this.remoteChecks.has(key)) { throw new WorkspaceError('BUSY', 'Git 작업이 진행 중입니다.') }
+    this.remoteChecks.add(key)
+    try {
+      const origin = await gitRemoteOrigin(item.root.canonicalPath)
+      this.connection(owner, data.handle)
+      if (origin !== data.origin) { throw new WorkspaceError('FILE_CONFLICT', 'HTTPS origin이 변경됐습니다. Git 인증 설정을 다시 열어 주세요.') }
+      if (data.credentials === null) {
+        await auth.remove(origin)
+      } else {
+        const { username, token } = object(data.credentials, ['username', 'token'])
+        await auth.save(origin, username, token)
+      }
+      if (this.checkedPush?.target.url === origin) { this.checkedPush = undefined }
+      return { origin, saved: data.credentials !== null }
+    } finally { this.remoteChecks.delete(key) }
+  }
 
   async reviewGitChanges(owner: WorkspaceOwner, input: unknown) {
     const data = object(input, ['handle'])
@@ -189,7 +231,7 @@ export class WorkspaceService {
     this.remoteChecks.add(key)
     try {
       this.checkedPush = undefined
-      const target = await prepareGitPush(item.root.canonicalPath, item.connection.workspaceId)
+      const target = await prepareGitPush(item.root.canonicalPath, item.connection.workspaceId, undefined, undefined, this.authorizeGit)
       this.connection(owner, data.handle)
       const checkId = randomUUID()
       this.checkedPush = { handle: item.connection.handle, checkId, target }
@@ -219,7 +261,7 @@ export class WorkspaceService {
     try {
       const result = await prepareGitPush(item.root.canonicalPath, item.connection.workspaceId, checked.target, () => {
         this.connection(owner, data.handle)
-      })
+      }, this.authorizeGit)
       return { head: result.headId }
     } finally { this.remoteChecks.delete(key) }
   }
@@ -257,7 +299,7 @@ export class WorkspaceService {
     this.remoteChecks.add(key)
     try {
       const local = await this.snapshot(owner, input)
-      const source = await fetchRemoteWorkspace(item.root.canonicalPath)
+      const source = await fetchRemoteWorkspace(item.root.canonicalPath, this.authorizeGit)
       this.connection(owner, data.handle)
       if ((await this.snapshot(owner, input)).revision !== local.revision) { throw new WorkspaceError('FILE_CONFLICT') }
       this.connection(owner, data.handle)

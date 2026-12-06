@@ -184,6 +184,7 @@ export type GitLocalReview = {
 export type GitLocalDiff = { patch: string; truncated: boolean }
 export type GitLocalCommit = { handle: WorkspaceHandle; head: string; revision: ContentHash; paths: string[]; message: string }
 export type GitPushReview = { checkId: EntityId; branch: string; head: string; commits: number }
+export type GitAuthStatus = { origin: string; saved: boolean }
 
 export type DesktopDataApi = {
   workspace: {
@@ -196,6 +197,8 @@ export type DesktopDataApi = {
     commitGitChanges: (request: DesktopRequest<GitLocalCommit>) => Promise<DesktopResult<{ commitId: string; indexUpdated: boolean }>>
     reviewGitPush: (request: DesktopRequest<{ handle: WorkspaceHandle }>) => Promise<DesktopResult<GitPushReview>>
     pushGitChanges: (request: DesktopRequest<{ handle: WorkspaceHandle; checkId: EntityId }>) => Promise<DesktopResult<{ head: string }>>
+    gitAuthStatus: (request: DesktopRequest<{ handle: WorkspaceHandle }>) => Promise<DesktopResult<GitAuthStatus>>
+    updateGitAuth: (request: DesktopRequest<{ handle: WorkspaceHandle; origin: string; credentials: { username: string; token: string } | null }>) => Promise<DesktopResult<GitAuthStatus>>
     snapshot: (request: DesktopRequest<{ handle: WorkspaceHandle }>) => Promise<DesktopResult<WorkspaceSnapshot>>
     commit: (request: DesktopRequest<WorkspaceCommit>) => Promise<DesktopResult<CommittedWorkspace>>
     commitStatus: (request: DesktopRequest<{ handle: WorkspaceHandle; operationId: EntityId }>) => Promise<DesktopResult<CommitStatus>>

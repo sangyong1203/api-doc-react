@@ -90,7 +90,7 @@ try {
   const beforeRemoteCheck = await readFile(apiFile)
   await click(`${visible} .workspace-remote-check`)
   await click('.workspace-remote-fetch')
-  await wait("document.querySelector('.workspace-remote-error[role=alert]')?.textContent.includes('원격 Git 변경을 확인할 수 없습니다')")
+  await wait("document.querySelector('.workspace-remote-error[role=alert]')?.textContent.includes('Git 작업 폴더를 열어 주세요')")
   // 정상 응답은 고정된 fixture로 대체하고 실제 Main·Preload를 거쳐 목록 렌더링을 확인합니다.
   const remotePreview = {
     apis: [{ id: apiId, name: '기존 API', status: 'Updated', conflict: true },
@@ -324,6 +324,42 @@ try {
   await git(root, 'clone', '--local', remote, peer)
   await openFolder(peer)
   await wait(`document.querySelector('${visible} .url-input')?.value === '/edited-during-save'`)
+  if (process.env.APIDOC_TEST_GIT_AUTH === '1') {
+    const trigger = `${visible} .workspace-git-auth-trigger`
+    const personal = path.join(process.env.APIDOC_TEST_USER_DATA_DIR, 'git-auth')
+    const token = 'smoke-test-token'
+    const origin = 'https://example.invalid/shared.git'
+    const alternateOrigin = 'https://example.invalid/other.git'
+    await git(peer, 'remote', 'set-url', 'origin', alternateOrigin)
+    await click(trigger)
+    await wait(`document.querySelector('.workspace-git-auth-origin')?.textContent.includes('${alternateOrigin}')`)
+    await git(peer, 'remote', 'set-url', 'origin', origin)
+    assert.equal(await renderer.evaluate("document.querySelector('#git-auth-token').type"), 'password')
+    await input('#git-auth-username', 'smoke-test-user')
+    await input('#git-auth-token', token)
+    await click('.workspace-git-auth-form button[type="submit"]')
+    await wait("document.querySelector('.workspace-git-auth-error')?.textContent.includes('origin이 변경됐습니다')")
+    await pressKey('Escape', 'Escape', 27)
+    await wait("!document.querySelector('.workspace-git-auth-dialog') && document.activeElement.matches('.workspace-git-auth-trigger')")
+    await click(trigger)
+    await wait(`document.querySelector('.workspace-git-auth-origin')?.textContent.includes('${origin}')`)
+    await input('#git-auth-username', 'smoke-test-user')
+    await input('#git-auth-token', token)
+    await click('.workspace-git-auth-form button[type="submit"]')
+    await wait("document.querySelector('.workspace-git-auth-origin [role=status]')?.textContent === '인증 정보 저장됨'")
+    const [encrypted] = await readdir(personal)
+    assert.equal((await readFile(path.join(personal, encrypted))).includes(token), false)
+    assert.equal(await renderer.evaluate("document.querySelector('#git-auth-token').value"), '')
+    await pressKey('Escape', 'Escape', 27)
+    await wait("!document.querySelector('.workspace-git-auth-dialog')")
+    await click(trigger)
+    await wait("document.querySelector('.workspace-git-auth-origin [role=status]')?.textContent === '인증 정보 저장됨'")
+    await click('.workspace-git-auth-actions button[type="button"]')
+    await wait("document.querySelector('.workspace-git-auth-origin [role=status]')?.textContent === '저장된 인증 정보 없음'")
+    assert.deepEqual(await readdir(personal), [])
+    await pressKey('Escape', 'Escape', 27)
+    await git(peer, 'remote', 'set-url', 'origin', remote)
+  }
   await input(`${visible} .url-input`, '/git-pulled-api')
   await click(`${visible} .request-save`)
   await wait(`document.querySelector('${visible} .request-validation-error')?.textContent === '저장했습니다.'`)

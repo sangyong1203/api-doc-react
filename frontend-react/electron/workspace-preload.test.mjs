@@ -22,12 +22,28 @@ const request = () => ({ requestId: randomUUID(), payload: { source: 'dialog' } 
 
 test('Preload는 구현된 작업 폴더와 개인 설정·이력 메서드만 노출한다', async () => {
   const { bridge, realm, calls } = fixture((_channel, request) => ({ requestId: request.requestId, ok: true, data: { status: 'cancelled' } }))
-  assert.deepEqual(Object.keys(bridge.workspace).sort(), ['applyRemote', 'commit', 'commitGitChanges', 'commitStatus', 'create', 'open', 'previewRemote', 'pushGitChanges', 'readGitDiff', 'release', 'reviewGitChanges', 'reviewGitPush', 'snapshot'])
+  assert.deepEqual(Object.keys(bridge.workspace).sort(), ['applyRemote', 'commit', 'commitGitChanges', 'commitStatus', 'create', 'gitAuthStatus', 'open', 'previewRemote', 'pushGitChanges', 'readGitDiff', 'release', 'reviewGitChanges', 'reviewGitPush', 'snapshot', 'updateGitAuth'])
   assert.deepEqual(Object.keys(bridge.personal).sort(), ['editorPreferences', 'environmentSelection', 'history', 'historyEntry'])
   const result = await bridge.workspace.open(realm(request()))
   assert.equal(result.ok, true); assert.equal(result.data.status, 'cancelled')
   assert.deepEqual(calls, ['workspace:open'])
   assert.equal(bridge.invoke, undefined)
+})
+
+test('Git 인증 IPC는 원격 URL과 저장 여부만 Renderer에 전달한다', async () => {
+  const status = { origin: 'https://example.invalid/repo.git', saved: true }
+  const { bridge, realm, calls } = fixture((channel, input) => ({
+    requestId: input.requestId, ok: true,
+    data: channel === 'workspace:git-auth-status' ? status : { ...status, token: 'unexpected' },
+  }))
+  const handle = randomUUID()
+  const result = await bridge.workspace.gitAuthStatus(realm({ requestId: randomUUID(), payload: { handle } }))
+  assert.equal(result.ok, true)
+  assert.equal(result.data.saved, true)
+  const updated = await bridge.workspace.updateGitAuth(realm({ requestId: randomUUID(), payload: { handle, origin: status.origin, credentials: null } }))
+  assert.equal(updated.ok, false)
+  assert.equal(updated.error.code, 'IPC_UNAVAILABLE')
+  assert.deepEqual(calls, ['workspace:git-auth-status', 'workspace:update-git-auth'])
 })
 
 test('Preload는 개인 저장소 종료와 미지원 버전 응답을 전달한다', async () => {

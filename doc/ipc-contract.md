@@ -42,6 +42,8 @@ type DesktopResult<T> =
 | `workspace.commitStatus` / `workspace:commit-status` | `{handle, operationId}` | pending / committed / failed / unknown |
 | `workspace.changes` / `workspace:changes` | `{handle, afterRevision}` | `{changed, revision}`. 변경 시 snapshot 재조회 |
 | `workspace.release` / `workspace:release` | `{handle}` | null. 핸들만 해제하며 파일·초안·이력은 삭제하지 않음 |
+| `workspace.gitAuthStatus` / `workspace:git-auth-status` | `{handle}` | `{origin, saved}`. 현재 작업 폴더의 HTTPS origin과 저장 여부 |
+| `workspace.updateGitAuth` / `workspace:update-git-auth` | `{handle, origin, credentials}`. `credentials`는 `{username, token}` 또는 삭제 시 `null` | `{origin, saved}`. 작업 폴더의 현재 origin이 요청과 다르면 변경하지 않음 |
 
 ### HTTP 한 건 실행
 

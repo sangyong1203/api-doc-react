@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
@@ -8,6 +8,7 @@ import { openPersonalDatabase } from './personal-database.cjs'
 import type { PersonalDatabase } from './personal-database.cjs'
 import { WorkspaceService, workspaceResult } from './workspace-service.cjs'
 import { WorkspaceWriter } from './workspace-writer.cjs'
+import { WorkspaceGitAuth } from './workspace-git-auth.cjs'
 import { WorkspaceError } from './workspace-format.cjs'
 import { writeResponseFile } from './http-response-file.cjs'
 import { isAppCloseState, isTrustedAppUrl, isTrustedIpcSender } from './ipc-security.cjs'
@@ -53,13 +54,14 @@ function getWorkspaceService(): Promise<WorkspaceService> {
       if (result.response === 0) { return 'complete' }
       if (result.response === 1) { return 'rollback' }
       return 'cancel'
-    }))
+    }, new WorkspaceGitAuth(path.join(app.getPath('userData'), 'git-auth'),
+      process.platform === 'darwin' || process.platform === 'win32' ? safeStorage : undefined)))
   }
   return workspaceService
 }
 
 function registerWorkspaceIpc() {
-  for (const operation of ['previewRemote', 'applyRemote', 'reviewGitChanges', 'readGitDiff', 'commitGitChanges', 'reviewGitPush', 'pushGitChanges', 'open', 'create', 'snapshot', 'release', 'commit', 'commitStatus'] as const) {
+  for (const operation of ['previewRemote', 'applyRemote', 'gitAuthStatus', 'updateGitAuth', 'reviewGitChanges', 'readGitDiff', 'commitGitChanges', 'reviewGitPush', 'pushGitChanges', 'open', 'create', 'snapshot', 'release', 'commit', 'commitStatus'] as const) {
     const channel = operation.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)
     ipcMain.handle(`workspace:${channel}`, (event, request: unknown) => {
       const trusted = !closeInProgress && isTrustedIpcSender(event, mainWindow?.webContents ?? null, devUrl)

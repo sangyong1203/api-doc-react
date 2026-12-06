@@ -12,7 +12,10 @@ const execute = promisify(execFile)
 const commitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 const managedPath = /^(?:workspace\.json|(?:apis|environments)\/[0-9a-f-]{36}\.json)$/
 const gitDiffLimit = 96 * 1024
+// Git의 INFINITE_DEPTH 값입니다. 전체 이력을 받으면서 외부 객체 저장소를 따를 수 있는 dumb HTTP fetch를 거부합니다.
+const fullGitHistory = '2147483647'
 type Bundle = Record<string, string>
+type GitAuthorization = (origin: string) => Promise<string | undefined>
 export type RemoteWorkspaceSource = { base: Bundle; remote: Bundle }
 type Manifest = {
   collections: Array<{ id: string; apiIds: string[]; folders: Array<{ id: string; apiIds: string[] }> }>
@@ -31,6 +34,7 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
 
 async function runGit(cwd: string, args: string[], options: {
   index?: string; stdin?: string; alternateObjects?: string; author?: { name: string; email: string }
+  httpsAuth?: { url: string; authorization: string }
 } = {}): Promise<string> {
   // 원격 확인에는 사용자의 Git 설정, 인증 도우미 또는 저장소 훅을 사용하지 않습니다.
   const task = execute('git', [
@@ -46,6 +50,11 @@ async function runGit(cwd: string, args: string[], options: {
       PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
       TMP: process.env.TMP, TEMP: process.env.TEMP, TMPDIR: process.env.TMPDIR,
       GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
+      ...(options.httpsAuth ? {
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: `http.${options.httpsAuth.url}.extraHeader`,
+        GIT_CONFIG_VALUE_0: `Authorization: ${options.httpsAuth.authorization}`,
+      } : {}),
       ...(options.index ? { GIT_INDEX_FILE: options.index } : {}),
       ...(options.alternateObjects ? { GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(options.alternateObjects) } : {}),
       ...(options.author ? {
@@ -255,42 +264,60 @@ export function compareRemoteWorkspace(base: Bundle, remote: Bundle, local: Bund
   return { apis, workspaceChanged: compare('workspace.json').pending, environmentChanged: pendingEnvironment }
 }
 
-async function gitRemoteTarget(root: string) {
+export async function gitRemoteOrigin(root: string): Promise<string> {
   const directory = path.join(root, '.git')
-  const gitDir = await lstat(directory)
-  if (!gitDir.isDirectory() || gitDir.isSymbolicLink()) { throw new WorkspaceError('INVALID_REQUEST', 'Git 작업 폴더를 열어 주세요.') }
-  for (const name of ['config', 'HEAD']) {
-    const stat = await lstat(path.join(directory, name))
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 256 * 1024) { throw new WorkspaceError('PATH_NOT_ALLOWED') }
+  const gitDir = await lstat(directory).catch(error => {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') { return undefined }
+    throw error
+  })
+  if (!gitDir?.isDirectory()) { throw new WorkspaceError('INVALID_REQUEST', 'Git 작업 폴더를 열어 주세요.') }
+  const config = path.join(directory, 'config')
+  const stat = await lstat(config)
+  if (!stat.isFile() || stat.size > 256 * 1024) { throw new WorkspaceError('PATH_NOT_ALLOWED') }
+  const configured = await git(root, 'config', '--file', config, '--no-includes', '--get', 'remote.origin.url').catch(() => '')
+  const url = URL.parse(configured.trim())
+  if (!url || url.protocol !== 'https:' || url.username || url.password || /[?#]/.test(url.href) || url.href.length > 4096) {
+    throw new WorkspaceError('INVALID_REQUEST', '인증 정보가 포함되지 않은 HTTPS origin을 설정해 주세요.')
   }
+  return url.href
+}
+
+async function gitRemoteTarget(root: string) {
+  const url = await gitRemoteOrigin(root)
+  const directory = path.join(root, '.git')
+  const stat = await lstat(path.join(directory, 'HEAD'))
+  if (!stat.isFile() || stat.size > 256 * 1024) { throw new WorkspaceError('PATH_NOT_ALLOWED') }
   const head = (await readFile(path.join(directory, 'HEAD'), 'utf8')).trim()
   const branch = /^ref: (refs\/heads\/[a-zA-Z0-9][a-zA-Z0-9._/-]*)$/.exec(head)?.[1]
   if (!branch) { throw new WorkspaceError('INVALID_REQUEST', '이름이 있는 Git 브랜치에서 원격 변경을 확인해 주세요.') }
   await git(root, 'check-ref-format', branch)
-  const url = new URL((await git(root, 'config', '--file', path.join(directory, 'config'), '--no-includes', '--get', 'remote.origin.url')).trim())
-  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
-    throw new WorkspaceError('INVALID_REQUEST', '인증 정보가 포함되지 않은 HTTPS origin만 지원합니다.')
-  }
   const headId = (await git(root, '--git-dir', directory, 'rev-parse', '--verify', branch)).trim()
   if (!commitId.test(headId)) { throw new WorkspaceError('INVALID_REQUEST') }
-  return { branch, url: url.href, headId }
+  return { branch, url, headId }
+}
+
+async function httpsAuthorization(url: string, authorize?: GitAuthorization) {
+  const authorization = await authorize?.(url)
+  return authorization ? { url, authorization } : undefined
 }
 
 /** 설정된 origin의 같은 브랜치를 임시 bare 저장소로 가져옵니다. 작업 폴더에는 쓰지 않습니다. */
-export async function fetchRemoteWorkspace(root: string): Promise<RemoteWorkspaceSource> {
+export async function fetchRemoteWorkspace(root: string, authorize?: GitAuthorization): Promise<RemoteWorkspaceSource> {
   let temporary: string | undefined
   try {
     const { branch, url, headId } = await gitRemoteTarget(root)
     temporary = await mkdtemp(path.join(tmpdir(), 'apidoc-git-preview-'))
     await git(temporary, 'init', '--bare', '--template=')
-    await git(temporary, 'fetch', '--no-tags', '--no-recurse-submodules', '--', url, `${branch}:refs/heads/incoming`)
+    const httpsAuth = await httpsAuthorization(url, authorize)
+    const depth = httpsAuth ? [`--depth=${fullGitHistory}`] : []
+    await runGit(temporary, ['fetch', '--no-tags', '--no-recurse-submodules', ...depth, '--', url, `${branch}:refs/heads/incoming`], { httpsAuth })
     const remoteId = (await git(temporary, 'rev-parse', '--verify', 'refs/heads/incoming')).trim()
     try { await git(temporary, 'merge-base', '--is-ancestor', headId, remoteId) }
     catch { throw new WorkspaceError('FILE_CONFLICT', '로컬과 원격 브랜치 이력이 일치하지 않습니다. 현재 브랜치의 동기화 상태를 확인해 주세요.') }
     return { base: await readTree(temporary, headId), remote: await readTree(temporary, remoteId) }
   } catch (error) {
     if (error instanceof WorkspaceError) { throw error }
-    throw new WorkspaceError('FILE_READ_FAILED', '원격 Git 변경을 확인할 수 없습니다. Git 설치, HTTPS origin, 브랜치와 원격 접근 권한을 확인해 주세요.')
+    throw new WorkspaceError('FILE_READ_FAILED', '원격 Git 변경을 확인할 수 없습니다. Git 설치, HTTPS origin, 브랜치와 Git 인증 설정을 확인해 주세요.')
   } finally {
     if (temporary) { await rm(temporary, { recursive: true, force: true }).catch(() => {}) }
   }
@@ -300,7 +327,7 @@ export type CheckedGitPush = Awaited<ReturnType<typeof gitRemoteTarget>> & { rem
 
 /** 대상 브랜치의 원격 ID를 읽고, 임시 저장소에서 확인한 커밋만 일반 push합니다. */
 export async function prepareGitPush(root: string, workspaceId: string, expected?: CheckedGitPush,
-  beforePush?: () => void): Promise<CheckedGitPush> {
+  beforePush?: () => void, authorize?: GitAuthorization): Promise<CheckedGitPush> {
   let temporary: string | undefined
   try {
     const target = await gitRemoteTarget(root)
@@ -314,7 +341,8 @@ export async function prepareGitPush(root: string, workspaceId: string, expected
     const scratch = temporary
     await git(scratch, 'init', '--bare', '--template=', `--object-format=${target.headId.length === 64 ? 'sha256' : 'sha1'}`)
     const isolated = (...args: string[]) => runGit(scratch, args, { alternateObjects })
-    const output = await isolated('ls-remote', '--heads', '--', target.url, target.branch)
+    const httpsAuth = await httpsAuthorization(target.url, authorize)
+    const output = await runGit(scratch, ['ls-remote', '--heads', '--', target.url, target.branch], { httpsAuth })
     const [remoteHead, remoteBranch] = output.trim().split('\t')
     if (!commitId.test(remoteHead) || remoteBranch !== target.branch) {
       throw new WorkspaceError('INVALID_REQUEST', 'origin에 같은 이름의 브랜치가 있어야 올릴 수 있습니다.')
@@ -325,7 +353,7 @@ export async function prepareGitPush(root: string, workspaceId: string, expected
     if (expected) {
       if (expected.commits) {
         beforePush?.()
-        await isolated('push', '--no-follow-tags', '--', target.url, `${target.headId}:${target.branch}`)
+        await runGit(scratch, ['push', '--no-follow-tags', '--', target.url, `${target.headId}:${target.branch}`], { alternateObjects, httpsAuth })
       }
       return expected
     }
@@ -352,7 +380,7 @@ export async function prepareGitPush(root: string, workspaceId: string, expected
     if (error instanceof WorkspaceError) { throw error }
     throw new WorkspaceError('FILE_WRITE_FAILED', expected
       ? 'push 결과를 확인하지 못했습니다. 원격 브랜치와 접근 권한을 다시 확인해 주세요.'
-      : '원격 브랜치를 확인하지 못했습니다. HTTPS origin과 접근 권한을 확인해 주세요.')
+      : '원격 브랜치를 확인하지 못했습니다. HTTPS origin과 Git 인증 설정을 확인해 주세요.')
   } finally {
     if (temporary) { await rm(temporary, { recursive: true, force: true }).catch(() => {}) }
   }
