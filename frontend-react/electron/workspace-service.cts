@@ -9,7 +9,7 @@ import type { WorkspaceRoot } from './workspace-files.cjs'
 import { validateApiEdit, WorkspaceError } from './workspace-format.cjs'
 import { WorkspaceWriter } from './workspace-writer.cjs'
 import { isHash } from './workspace-write-journal.cjs'
-import { commitGitSelection, compareRemoteWorkspace, fetchRemoteWorkspace, planRemoteApply, readGitDiff, reviewGitChanges, workspaceBundle, type RemoteWorkspaceSource } from './workspace-git.cjs'
+import { commitGitSelection, compareRemoteWorkspace, fetchRemoteWorkspace, planRemoteApply, prepareGitPush, readGitDiff, reviewGitChanges, workspaceBundle, type CheckedGitPush, type RemoteWorkspaceSource } from './workspace-git.cjs'
 import { stableJson } from './workspace-write-files.cjs'
 import { executeHttp } from './http-execution.cjs'
 import { responseFilename, writeResponseFile } from './http-response-file.cjs'
@@ -58,6 +58,7 @@ export class WorkspaceService {
   }
   private releaseConnection(handle: string): void {
     if (this.remotePreview?.handle === handle) { this.remotePreview = undefined }
+    if (this.checkedPush?.handle === handle) { this.checkedPush = undefined }
     const owner = this.connections.get(handle)?.owner
     const running = owner && this.runningHttp.get(owner.windowId)
     if (running?.handle === handle) { running.controller.abort() }
@@ -156,6 +157,7 @@ export class WorkspaceService {
     return snapshot
   }
   private readonly remoteChecks = new Set<string>()
+  private checkedPush?: { handle: string; checkId: string; target: CheckedGitPush }
   private remotePreview?: { checkId: string; handle: string; revision: WorkspaceSnapshot['revision']; source: RemoteWorkspaceSource; appliedManifest?: string }
 
   async reviewGitChanges(owner: WorkspaceOwner, input: unknown) {
@@ -177,6 +179,49 @@ export class WorkspaceService {
     const result = await readGitDiff(item.root.canonicalPath, snapshot, data.path, data.head)
     this.connection(owner, data.handle)
     return result
+  }
+
+  async reviewGitPush(owner: WorkspaceOwner, input: unknown) {
+    const data = object(input, ['handle'])
+    const item = this.connection(owner, data.handle)
+    const key = item.connection.localFolderId
+    if (this.remoteChecks.has(key)) { throw new WorkspaceError('BUSY', 'Git 작업이 진행 중입니다.') }
+    this.remoteChecks.add(key)
+    try {
+      this.checkedPush = undefined
+      const target = await prepareGitPush(item.root.canonicalPath, item.connection.workspaceId)
+      this.connection(owner, data.handle)
+      const checkId = randomUUID()
+      this.checkedPush = { handle: item.connection.handle, checkId, target }
+      return { checkId, branch: target.branch.slice('refs/heads/'.length), head: target.headId, commits: target.commits }
+    } finally { this.remoteChecks.delete(key) }
+  }
+
+  pushGitChanges(owner: WorkspaceOwner, input: unknown) {
+    const task = this.pushCheckedGitBranch(owner, input)
+    this.writes.add(task)
+    void task.finally(() => this.writes.delete(task)).catch(() => {})
+    return task
+  }
+
+  private async pushCheckedGitBranch(owner: WorkspaceOwner, input: unknown) {
+    const data = object(input, ['handle', 'checkId'])
+    uuid(data.checkId)
+    const item = this.connection(owner, data.handle)
+    const checked = this.checkedPush
+    if (!checked || checked.handle !== data.handle || checked.checkId !== data.checkId || !checked.target.commits) {
+      throw new WorkspaceError('INVALID_REQUEST', '올릴 커밋을 다시 확인해 주세요.')
+    }
+    const key = item.connection.localFolderId
+    if (this.remoteChecks.has(key)) { throw new WorkspaceError('BUSY', 'Git 작업이 진행 중입니다.') }
+    this.remoteChecks.add(key)
+    this.checkedPush = undefined
+    try {
+      const result = await prepareGitPush(item.root.canonicalPath, item.connection.workspaceId, checked.target, () => {
+        this.connection(owner, data.handle)
+      })
+      return { head: result.headId }
+    } finally { this.remoteChecks.delete(key) }
   }
 
   commitGitChanges(owner: WorkspaceOwner, input: unknown) {

@@ -29,7 +29,9 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
   return runGit(cwd, args)
 }
 
-async function runGit(cwd: string, args: string[], options: { index?: string; stdin?: string; author?: { name: string; email: string } } = {}): Promise<string> {
+async function runGit(cwd: string, args: string[], options: {
+  index?: string; stdin?: string; alternateObjects?: string; author?: { name: string; email: string }
+} = {}): Promise<string> {
   // 원격 확인에는 사용자의 Git 설정, 인증 도우미 또는 저장소 훅을 사용하지 않습니다.
   const task = execute('git', [
     '--no-replace-objects',
@@ -45,6 +47,7 @@ async function runGit(cwd: string, args: string[], options: { index?: string; st
       TMP: process.env.TMP, TEMP: process.env.TEMP, TMPDIR: process.env.TMPDIR,
       GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
       ...(options.index ? { GIT_INDEX_FILE: options.index } : {}),
+      ...(options.alternateObjects ? { GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(options.alternateObjects) } : {}),
       ...(options.author ? {
         GIT_AUTHOR_NAME: options.author.name, GIT_AUTHOR_EMAIL: options.author.email,
         GIT_COMMITTER_NAME: options.author.name, GIT_COMMITTER_EMAIL: options.author.email,
@@ -59,9 +62,10 @@ async function runGit(cwd: string, args: string[], options: { index?: string; st
   return stdout
 }
 
-async function listTree(directory: string, commit: string): Promise<Map<string, string>> {
+async function listTree(directory: string, commit: string, alternateObjects?: string): Promise<Map<string, string>> {
   if (!commitId.test(commit)) { throw new WorkspaceError('INVALID_REQUEST') }
-  const entries = (await git(directory, 'ls-tree', '-rz', commit, '--', 'workspace.json', 'apis', 'environments')).split('\0').filter(Boolean)
+  const entries = (await runGit(directory, ['ls-tree', '-rz', commit, '--', 'workspace.json', 'apis', 'environments'],
+    { alternateObjects })).split('\0').filter(Boolean)
   if (entries.length > WORKSPACE_LIMITS.files) { throw new WorkspaceError('PAYLOAD_TOO_LARGE') }
   return new Map(entries.map(entry => {
     const match = /^(100644|100755) blob ([0-9a-f]+)\t(.+)$/.exec(entry)
@@ -70,11 +74,11 @@ async function listTree(directory: string, commit: string): Promise<Map<string, 
   }))
 }
 
-async function readTree(directory: string, commit: string): Promise<Bundle> {
+async function readTree(directory: string, commit: string, alternateObjects?: string): Promise<Bundle> {
   const files: Bundle = {}
   let total = 0
-  for (const [name, blob] of await listTree(directory, commit)) {
-    const json = await git(directory, 'cat-file', 'blob', blob)
+  for (const [name, blob] of await listTree(directory, commit, alternateObjects)) {
+    const json = await runGit(directory, ['cat-file', 'blob', blob], { alternateObjects })
     total += Buffer.byteLength(json)
     if (total > WORKSPACE_LIMITS.totalBytes) { throw new WorkspaceError('PAYLOAD_TOO_LARGE') }
     files[name] = json
@@ -251,30 +255,35 @@ export function compareRemoteWorkspace(base: Bundle, remote: Bundle, local: Bund
   return { apis, workspaceChanged: compare('workspace.json').pending, environmentChanged: pendingEnvironment }
 }
 
+async function gitRemoteTarget(root: string) {
+  const directory = path.join(root, '.git')
+  const gitDir = await lstat(directory)
+  if (!gitDir.isDirectory() || gitDir.isSymbolicLink()) { throw new WorkspaceError('INVALID_REQUEST', 'Git 작업 폴더를 열어 주세요.') }
+  for (const name of ['config', 'HEAD']) {
+    const stat = await lstat(path.join(directory, name))
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 256 * 1024) { throw new WorkspaceError('PATH_NOT_ALLOWED') }
+  }
+  const head = (await readFile(path.join(directory, 'HEAD'), 'utf8')).trim()
+  const branch = /^ref: (refs\/heads\/[a-zA-Z0-9][a-zA-Z0-9._/-]*)$/.exec(head)?.[1]
+  if (!branch) { throw new WorkspaceError('INVALID_REQUEST', '이름이 있는 Git 브랜치에서 원격 변경을 확인해 주세요.') }
+  await git(root, 'check-ref-format', branch)
+  const url = new URL((await git(root, 'config', '--file', path.join(directory, 'config'), '--no-includes', '--get', 'remote.origin.url')).trim())
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+    throw new WorkspaceError('INVALID_REQUEST', '인증 정보가 포함되지 않은 HTTPS origin만 지원합니다.')
+  }
+  const headId = (await git(root, '--git-dir', directory, 'rev-parse', '--verify', branch)).trim()
+  if (!commitId.test(headId)) { throw new WorkspaceError('INVALID_REQUEST') }
+  return { branch, url: url.href, headId }
+}
+
 /** 설정된 origin의 같은 브랜치를 임시 bare 저장소로 가져옵니다. 작업 폴더에는 쓰지 않습니다. */
 export async function fetchRemoteWorkspace(root: string): Promise<RemoteWorkspaceSource> {
-  const directory = path.join(root, '.git')
   let temporary: string | undefined
   try {
-    const gitDir = await lstat(directory)
-    if (!gitDir.isDirectory() || gitDir.isSymbolicLink()) { throw new WorkspaceError('INVALID_REQUEST', 'Git 작업 폴더를 열어 주세요.') }
-    for (const name of ['config', 'HEAD']) {
-      const stat = await lstat(path.join(directory, name))
-      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 256 * 1024) { throw new WorkspaceError('PATH_NOT_ALLOWED') }
-    }
-    const head = (await readFile(path.join(directory, 'HEAD'), 'utf8')).trim()
-    const branch = /^ref: (refs\/heads\/[a-zA-Z0-9][a-zA-Z0-9._/-]*)$/.exec(head)?.[1]
-    if (!branch) { throw new WorkspaceError('INVALID_REQUEST', '이름이 있는 Git 브랜치에서 원격 변경을 확인해 주세요.') }
-    await git(root, 'check-ref-format', branch)
-    const url = new URL((await git(root, 'config', '--file', path.join(directory, 'config'), '--no-includes', '--get', 'remote.origin.url')).trim())
-    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
-      throw new WorkspaceError('INVALID_REQUEST', '인증 정보가 포함되지 않은 HTTPS origin만 지원합니다.')
-    }
-    const headId = (await git(root, '--git-dir', directory, 'rev-parse', '--verify', branch)).trim()
-    if (!commitId.test(headId)) { throw new WorkspaceError('INVALID_REQUEST') }
+    const { branch, url, headId } = await gitRemoteTarget(root)
     temporary = await mkdtemp(path.join(tmpdir(), 'apidoc-git-preview-'))
     await git(temporary, 'init', '--bare', '--template=')
-    await git(temporary, 'fetch', '--no-tags', '--no-recurse-submodules', '--', url.href, `${branch}:refs/heads/incoming`)
+    await git(temporary, 'fetch', '--no-tags', '--no-recurse-submodules', '--', url, `${branch}:refs/heads/incoming`)
     const remoteId = (await git(temporary, 'rev-parse', '--verify', 'refs/heads/incoming')).trim()
     try { await git(temporary, 'merge-base', '--is-ancestor', headId, remoteId) }
     catch { throw new WorkspaceError('FILE_CONFLICT', '로컬과 원격 브랜치 이력이 일치하지 않습니다. 현재 브랜치의 동기화 상태를 확인해 주세요.') }
@@ -282,6 +291,68 @@ export async function fetchRemoteWorkspace(root: string): Promise<RemoteWorkspac
   } catch (error) {
     if (error instanceof WorkspaceError) { throw error }
     throw new WorkspaceError('FILE_READ_FAILED', '원격 Git 변경을 확인할 수 없습니다. Git 설치, HTTPS origin, 브랜치와 원격 접근 권한을 확인해 주세요.')
+  } finally {
+    if (temporary) { await rm(temporary, { recursive: true, force: true }).catch(() => {}) }
+  }
+}
+
+export type CheckedGitPush = Awaited<ReturnType<typeof gitRemoteTarget>> & { remoteHead: string; commits: number }
+
+/** 대상 브랜치의 원격 ID를 읽고, 임시 저장소에서 확인한 커밋만 일반 push합니다. */
+export async function prepareGitPush(root: string, workspaceId: string, expected?: CheckedGitPush,
+  beforePush?: () => void): Promise<CheckedGitPush> {
+  let temporary: string | undefined
+  try {
+    const target = await gitRemoteTarget(root)
+    if (expected && (expected.branch !== target.branch || expected.headId !== target.headId || expected.url !== target.url)) {
+      throw new WorkspaceError('FILE_CONFLICT', '브랜치나 원격 설정이 변경됐습니다. push 대상을 다시 확인해 주세요.')
+    }
+    const alternateObjects = path.join(root, '.git', 'objects')
+    const objects = await lstat(alternateObjects)
+    if (!objects.isDirectory() || objects.isSymbolicLink()) { throw new WorkspaceError('PATH_NOT_ALLOWED') }
+    temporary = await mkdtemp(path.join(tmpdir(), 'apidoc-git-push-'))
+    const scratch = temporary
+    await git(scratch, 'init', '--bare', '--template=', `--object-format=${target.headId.length === 64 ? 'sha256' : 'sha1'}`)
+    const isolated = (...args: string[]) => runGit(scratch, args, { alternateObjects })
+    const output = await isolated('ls-remote', '--heads', '--', target.url, target.branch)
+    const [remoteHead, remoteBranch] = output.trim().split('\t')
+    if (!commitId.test(remoteHead) || remoteBranch !== target.branch) {
+      throw new WorkspaceError('INVALID_REQUEST', 'origin에 같은 이름의 브랜치가 있어야 올릴 수 있습니다.')
+    }
+    if (expected && expected.remoteHead !== remoteHead) {
+      throw new WorkspaceError('FILE_CONFLICT', '확인 이후 원격 브랜치가 바뀌었습니다. push 대상을 다시 확인해 주세요.')
+    }
+    if (expected) {
+      if (expected.commits) {
+        beforePush?.()
+        await isolated('push', '--no-follow-tags', '--', target.url, `${target.headId}:${target.branch}`)
+      }
+      return expected
+    }
+    try { await isolated('merge-base', '--is-ancestor', remoteHead, target.headId) }
+    catch { throw new WorkspaceError('FILE_CONFLICT', '원격 브랜치가 앞서 있거나 이력이 갈라졌습니다. 원격 변경을 먼저 확인해 주세요.') }
+    const history = (await isolated('rev-list', '--parents', '--max-count=101', `${remoteHead}..${target.headId}`)).trim().split('\n').filter(Boolean)
+    if (history.length > 100) { throw new WorkspaceError('PAYLOAD_TOO_LARGE', '한 번에 확인할 수 있는 커밋 수를 초과했습니다.') }
+    for (const line of history) {
+      const [commit, parent, ...extra] = line.split(' ')
+      if (!commitId.test(commit) || !commitId.test(parent) || extra.length) {
+        throw new WorkspaceError('INVALID_REQUEST', '병합 커밋이 포함된 이력은 앱에서 올릴 수 없습니다.')
+      }
+      const paths = (await isolated('diff-tree', '-r', '--no-commit-id', '--name-only', '--no-renames', '-z', parent, commit))
+        .split('\0').filter(Boolean)
+      if (paths.some(name => !managedPath.test(name))) {
+        throw new WorkspaceError('INVALID_REQUEST', '올릴 커밋에 공유 JSON 이외의 파일이 포함되어 있습니다.')
+      }
+      if (validateWorkspaceBundle(await readTree(scratch, commit, alternateObjects)).id !== workspaceId) {
+        throw new WorkspaceError('DOCUMENT_INVALID', '올릴 커밋의 공유 작업 공간을 확인해 주세요.')
+      }
+    }
+    return { ...target, remoteHead, commits: history.length }
+  } catch (error) {
+    if (error instanceof WorkspaceError) { throw error }
+    throw new WorkspaceError('FILE_WRITE_FAILED', expected
+      ? 'push 결과를 확인하지 못했습니다. 원격 브랜치와 접근 권한을 다시 확인해 주세요.'
+      : '원격 브랜치를 확인하지 못했습니다. HTTPS origin과 접근 권한을 확인해 주세요.')
   } finally {
     if (temporary) { await rm(temporary, { recursive: true, force: true }).catch(() => {}) }
   }

@@ -183,6 +183,7 @@ export type GitLocalReview = {
 }
 export type GitLocalDiff = { patch: string; truncated: boolean }
 export type GitLocalCommit = { handle: WorkspaceHandle; head: string; revision: ContentHash; paths: string[]; message: string }
+export type GitPushReview = { checkId: EntityId; branch: string; head: string; commits: number }
 
 export type DesktopDataApi = {
   workspace: {
@@ -193,6 +194,8 @@ export type DesktopDataApi = {
     reviewGitChanges: (request: DesktopRequest<{ handle: WorkspaceHandle }>) => Promise<DesktopResult<GitLocalReview>>
     readGitDiff: (request: DesktopRequest<{ handle: WorkspaceHandle; path: string; head: string; revision: ContentHash }>) => Promise<DesktopResult<GitLocalDiff>>
     commitGitChanges: (request: DesktopRequest<GitLocalCommit>) => Promise<DesktopResult<{ commitId: string; indexUpdated: boolean }>>
+    reviewGitPush: (request: DesktopRequest<{ handle: WorkspaceHandle }>) => Promise<DesktopResult<GitPushReview>>
+    pushGitChanges: (request: DesktopRequest<{ handle: WorkspaceHandle; checkId: EntityId }>) => Promise<DesktopResult<{ head: string }>>
     snapshot: (request: DesktopRequest<{ handle: WorkspaceHandle }>) => Promise<DesktopResult<WorkspaceSnapshot>>
     commit: (request: DesktopRequest<WorkspaceCommit>) => Promise<DesktopResult<CommittedWorkspace>>
     commitStatus: (request: DesktopRequest<{ handle: WorkspaceHandle; operationId: EntityId }>) => Promise<DesktopResult<CommitStatus>>

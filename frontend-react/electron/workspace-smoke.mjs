@@ -349,6 +349,31 @@ try {
   await click('.workspace-git-local-submit')
   await wait("document.querySelector('.workspace-git-local-notice')?.textContent.includes('로컬 커밋을 만들었습니다')")
   assert.equal((await git(peer, 'diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD')).stdout.trim(), gitApiPath)
+  const pushReview = { checkId: randomUUID(), branch: 'main', head: (await git(peer, 'rev-parse', 'HEAD')).stdout.trim(), commits: 1 }
+  await main.evaluate(`(()=>{
+    const path=process.mainModule.require('node:path')
+    const {app}=process.mainModule.require('electron')
+    const proto=process.mainModule.require(path.join(app.getAppPath(),'dist-electron','electron','workspace-service.cjs')).WorkspaceService.prototype
+    workspaceSmoke.pushTest={proto,review:proto.reviewGitPush,push:proto.pushGitChanges,requests:[]}
+    const reviewed=${JSON.stringify(pushReview)}
+    proto.reviewGitPush=async function(owner,input){await this.snapshot(owner,input);return reviewed}
+    proto.pushGitChanges=async function(owner,input){
+      await this.snapshot(owner,{handle:input.handle})
+      workspaceSmoke.pushTest.requests.push(input.checkId)
+      return {head:reviewed.head}
+    }
+    return true
+  })()`)
+  try {
+    await click('.workspace-git-push-review')
+    await wait("document.querySelector('.workspace-git-push-summary')?.textContent.includes('origin/main에 커밋 1개')")
+    assert.deepEqual(await main.evaluate('workspaceSmoke.pushTest.requests'), [])
+    await click('.workspace-git-push-submit')
+    await wait("document.querySelector('.workspace-git-local-notice')?.textContent.includes('원격에 올렸습니다')")
+    assert.deepEqual(await main.evaluate('workspaceSmoke.pushTest.requests'), [pushReview.checkId])
+  } finally {
+    await main.evaluate('(()=>{const p=workspaceSmoke.pushTest;p.proto.reviewGitPush=p.review;p.proto.pushGitChanges=p.push;return true})()')
+  }
   await pressKey('Escape', 'Escape', 27)
   await wait("!document.querySelector('.workspace-git-local-dialog')")
   await git(peer, 'push', 'origin', 'main')

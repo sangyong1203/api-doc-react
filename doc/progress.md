@@ -34,9 +34,9 @@
 | 05 | REST API 호출 | 완료 | 실행·응답·취소 및 리다이렉트·TLS·쿠키 정책 검증 완료 | [HTTP 호출](progress/05-http.md) |
 | 06 | API별 payload 세트 | 완료 | 세트 관리·공유 값 저장·개별 실행·입력 검증 완료 | [입력 세트](progress/06-payload-presets.md) |
 | 07 | API 문서 작성 | 완료 | 설명·명세와 예시 저장·재열기, 문서 미리보기, 개별 API Excel 출력 검증 완료 | [문서](progress/07-documents.md) |
-| 08 | 파일 기반 Git 공유 | 진행 중 | 앱 내 원격 확인·반영 및 로컬 커밋 구현, push는 후속 | [Git 공유](progress/08-git-sharing.md) |
+| 08 | 파일 기반 Git 공유 | 진행 중 | 앱 내 원격 확인·반영·커밋·push 구현. 인증 및 Git 번들 검증 필요 | [Git 공유](progress/08-git-sharing.md) |
 | 10 | 설치 및 배포 | 진행 중 | 10.05 사용 안내·릴리스 기준 완료. Windows 설치는 NSIS 채택, 서명 수단 결정 필요. 10.07 macOS 보류 | [설치 및 배포](progress/10-release.md) |
 
 ## 다음 작업
 
-08.07에서 원격 브랜치 상태 검증과 push를 연결한다. Windows 설치 및 실제 앱 검증은 Windows 환경에서 진행한다. 08.03의 업그레이드 전 백업은 다음 공유 포맷 버전에서 검증한다.
+08.08에서 Git 인증 방식과 실행 파일 번들을 결정하고 검증한다. Windows 설치 및 실제 앱 검증은 Windows 환경에서 진행한다. 08.03의 업그레이드 전 백업은 다음 공유 포맷 버전에서 검증한다.
