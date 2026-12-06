@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Braces, FolderOpen, X } from 'lucide-react'
+import { FolderOpen } from 'lucide-react'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { ApiDocumentationDialog } from '@/features/documentation/components/ApiDocumentationDialog'
 import { ApiDocumentationEditor } from '@/features/documentation/components/ApiDocumentationEditor'
@@ -22,10 +22,7 @@ import { applyPayload, copyPayload, type PayloadPreset } from '@/features/payloa
 import { ResponseViewer } from '@/features/request-runner/components/ResponseViewer'
 import { WorkspaceTabs } from '@/features/workspace/components/WorkspaceTabs'
 import { RemoteChangesDialog } from '@/features/workspace/components/RemoteChangesDialog'
-import { GitAuthDialog } from '@/features/workspace/components/GitAuthDialog'
 import { GitLocalReviewDialog } from '@/features/workspace/components/GitLocalReviewDialog'
-import { WorkspacePicker } from '@/features/workspace/components/WorkspacePicker'
-import { EnvironmentPicker } from '@/features/environments/components/EnvironmentPicker'
 import type { Environment, EnvironmentSecretEdit } from '@/features/environments/types'
 import { createSampleResponse, SAMPLE_COLLECTIONS, SAMPLE_FOLDERS, SAMPLE_REQUESTS } from '@/features/workspace/fixtures/sampleWorkspace'
 import type { RequestField, SampleRequest, Workspace, WorkspaceTab } from '@/features/workspace/types'
@@ -33,8 +30,10 @@ import { decodeFolderWorkspace, decodeHistoryRequest, encodeApiEdit } from '@/fe
 import { managedApi, type CommittedWorkspace, type EditorPreferences, type PutDocument, type RemoteWorkspaceCheck, type SaveHistorySummary, type SharedApi, type WorkspaceCommit, type WorkspaceSnapshot } from '@/types/desktopData'
 import type { FolderWorkspace } from '@/features/workspace/storageModel'
 import type { CreateWorkspaceResult } from '@/features/workspace/types'
-import { Badge } from '@/components/ui/badge'
 import { useAppCloseProtection } from '@/hooks/useAppCloseProtection'
+import { ExternalFileChangeDialog } from './ExternalFileChangeDialog'
+import { WorkspaceHeader } from './WorkspaceHeader'
+import { WorkspaceToasts } from './WorkspaceToasts'
 
 function createInitialPreset(request: SampleRequest): PayloadPreset {
   return { id: `${request.id}-preset-1`, name: '입력 세트 1', description: '', values: copyPayload(request) }
@@ -54,27 +53,6 @@ function copyActiveFields(fields: RequestField[]): Array<Pick<RequestField, 'nam
 export type SessionWorkspace = Workspace & { loaded?: FolderWorkspace; editorPreferences?: EditorPreferences; editorPreferencesWarning?: string }
 type TreeFolder = { id: string; name: string; apiIds: string[] }
 type TreeCollection = TreeFolder & { folders: TreeFolder[] }
-
-function WorkspaceToast({ message, severity, className }: { message: string; severity: 'error' | 'warning' | 'info'; className: string }) {
-  const [dismissed, setDismissed] = useState(false)
-  if (dismissed) { return null }
-  const alert = severity === 'error'
-  const label = alert ? '오류' : severity === 'warning' ? '경고' : '안내'
-  const color = alert ? 'border-error/40 text-error' : severity === 'warning' ? 'border-warning/40 text-warning' : 'text-popover-foreground'
-  return (
-    <div className={`${className} pointer-events-auto flex items-start gap-3 rounded-md border bg-popover px-4 py-3 text-sm shadow-lg ${color}`}>
-      <p className="workspace-toast-message min-w-0 flex-1 break-words pt-1" role={alert ? 'alert' : 'status'}>
-        <span className="font-semibold">{label}</span>{' '}{message}
-      </p>
-      <Button type="button" variant="ghost" size="icon-sm" aria-label={`${label} 알림 닫기`}
-        onClick={(event) => {
-          const workspace = event.currentTarget.closest('.workspace-page')
-          workspace?.querySelector<HTMLElement>('.workspace-name')?.focus()
-          setDismissed(true)
-        }}><X aria-hidden="true" /></Button>
-    </div>
-  )
-}
 
 function shiftTreeItem<T extends { id: string }>(items: T[], id: string, direction: -1 | 1) {
   const index = items.findIndex(item => item.id === id)
@@ -133,7 +111,6 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   const [dismissedExternalKey, setDismissedExternalKey] = useState<string | null>(null)
   const [fileCheckInfo, setFileCheckInfo] = useState<{ message: string } | null>(null)
   const checkFilesRef = useRef<(() => Promise<void>) | null>(null)
-  const externalDialogReturnFocus = useRef<HTMLElement | null>(null)
   const [externalError, setExternalError] = useState<string | null>(null)
   const [applyingFiles, setApplyingFiles] = useState(false)
   const [pendingSaveId, setPendingSaveId] = useState<string | null>(null)
@@ -1040,38 +1017,33 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     setHistoryOpen(false)
   }
 
+  const fileActionsBusy = busy || saving || applyingFiles || treePending || Boolean(pendingSaveId)
+  const externalChangeOpen = Boolean(visible && externalChange && externalChange.key !== dismissedExternalKey
+    && !busy && !editTarget && !deleteTarget && !confirmation && !documentOpen && !historyOpen && !remoteChangesOpen && !gitLocalReviewOpen && !gitAuthOpen)
+
   return (
     <main className="workspace-page">
-      <header className="workspace-header">
-        <div className="workspace-brand"><Braces aria-hidden="true" />API Doc</div>
-        <Separator orientation="vertical" className="header-divider" />
-        <WorkspacePicker workspace={workspace} workspaces={workspaces} onSelect={onSelect} onCreate={onCreate} onOpen={onOpen} native={native} busy={busy} />
-        <Badge className="workspace-storage-badge" variant="secondary">{loaded ? '폴더 연결' : '샘플 · 메모리'}</Badge>
-        {loaded && (
-          <Button className="workspace-external-review" variant="outline" size="sm" disabled={busy || saving || applyingFiles || treePending || Boolean(pendingSaveId)}
-            onClick={() => { void checkFilesRef.current?.() }}>
-            파일 상태 확인
-          </Button>
-        )}
-        {loaded && <Button className="workspace-remote-check" variant="outline" size="sm" onClick={() => { setRemoteChangesOpen(true) }}>
-          원격 변경 확인
-        </Button>}
-        {loaded && <Button ref={gitLocalReviewTrigger} className="workspace-git-local-trigger" variant="outline" size="sm"
-          onClick={() => { setGitLocalReviewOpen(true) }}>로컬 변경 검토</Button>}
-        {visible && handle && <GitAuthDialog key={handle} handle={handle} open={gitAuthOpen} onOpenChange={setGitAuthOpen} />}
-        <EnvironmentPicker initialEnvironments={loaded?.environments} handle={loaded?.connection.handle}
-          hasSecret={(environmentId, reference) => environmentSecrets.has(`${environmentId}:${reference}`)}
-          onEnvironmentChange={setActiveEnvironment}
-          onSave={loaded ? saveEnvironments : undefined} busy={busy || saving || applyingFiles || treePending || Boolean(pendingSaveId)} pending={treePending} />
-      </header>
-      <Separator />
-      {visible && (folderError || editorPreferencesError || fileCheckInfo) && (
-        <div className="workspace-toasts pointer-events-none fixed top-4 left-1/2 z-40 flex w-[min(32rem,calc(100%-2rem))] -translate-x-1/2 flex-col gap-2">
-          {folderError && <WorkspaceToast key={`folder:${folderError}`} message={folderError} severity="error" className="workspace-folder-error" />}
-          {editorPreferencesError && <WorkspaceToast key={`preferences:${editorPreferencesError}`} message={editorPreferencesError} severity="warning" className="workspace-preferences-error" />}
-          {fileCheckInfo && <WorkspaceToast message={fileCheckInfo.message} severity="info" className="workspace-file-check-notice" />}
-        </div>
-      )}
+      <WorkspaceHeader
+        workspacePicker={{ workspace, workspaces, onSelect, onCreate, onOpen, native, busy }}
+        environmentPicker={{
+          initialEnvironments: loaded?.environments,
+          handle,
+          hasSecret: (environmentId, reference) => environmentSecrets.has(`${environmentId}:${reference}`),
+          onEnvironmentChange: setActiveEnvironment,
+          onSave: loaded ? saveEnvironments : undefined,
+          busy: fileActionsBusy,
+          pending: treePending,
+        }}
+        localReviewTriggerRef={gitLocalReviewTrigger}
+        fileActions={loaded ? {
+          checkDisabled: fileActionsBusy,
+          onCheck: () => { void checkFilesRef.current?.() },
+          onReviewRemote: () => setRemoteChangesOpen(true),
+          onReviewLocal: () => setGitLocalReviewOpen(true),
+        } : undefined}
+        gitAuth={visible && handle ? { handle, open: gitAuthOpen, onOpenChange: setGitAuthOpen } : undefined}
+      />
+      {visible && <WorkspaceToasts folderError={folderError} editorPreferencesError={editorPreferencesError} fileCheckInfo={fileCheckInfo} />}
       <div className="workspace-body">
         <CollectionSidebar readOnly={saving || treePending || applyingFiles} collections={collections} folders={folders} requests={requests} selectedId={activeId ?? undefined} onSelect={openRequest} onEdit={beginEdit}
           onDuplicateApi={loaded ? request => beginEdit({ kind: 'api', collectionId: request.collectionId, folderId: request.folderId, copySource: request }) : undefined}
@@ -1152,32 +1124,15 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
         onClose={() => { setRemoteChangesOpen(false) }} />}
       {visible && gitLocalReviewOpen && handle && <GitLocalReviewDialog handle={handle} trigger={gitLocalReviewTrigger}
         onClose={() => { setGitLocalReviewOpen(false) }} />}
-      <AlertDialog open={Boolean(visible && externalChange && externalChange.key !== dismissedExternalKey
-        && !busy && !editTarget && !deleteTarget && !confirmation && !documentOpen && !historyOpen && !remoteChangesOpen && !gitLocalReviewOpen && !gitAuthOpen)}
-        onOpenChange={(open) => { if (!open && externalChange) { setDismissedExternalKey(externalChange.key) } }}>
-        <AlertDialogContent className="workspace-external-change"
-          onOpenAutoFocus={() => { externalDialogReturnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null }}
-          onCloseAutoFocus={(event) => {
-            const previous = externalDialogReturnFocus.current
-            externalDialogReturnFocus.current = null
-            if (previous?.isConnected) {
-              event.preventDefault()
-              previous.focus()
-            }
-          }}>
-          <AlertDialogTitle>{externalChange?.kind === 'unreadable' ? '작업 파일 확인 실패' : '외부 파일 변경 확인'}</AlertDialogTitle>
-          <AlertDialogDescription>
-            {externalError ?? (externalChange?.kind === 'unreadable'
-              ? '작업 폴더의 파일을 확인할 수 없습니다. 파일 변경이 끝난 후 다시 시도해 주세요.'
-              : '작업 폴더의 파일이 외부에서 변경됐습니다. 변경 내용을 반영할까요?')}
-          </AlertDialogDescription>
-          <div className="workspace-external-actions flex justify-end gap-2">
-            <AlertDialogCancel asChild><Button className="workspace-external-later" variant="outline">나중에</Button></AlertDialogCancel>
-            <Button className="workspace-external-apply" disabled={applyingFiles || saving || treePending || Boolean(pendingSaveId) || tabs.some(tab => tab.execution.status === 'running')}
-              onClick={() => { void applyExternalFiles() }}>{applyingFiles ? '확인 중…' : '파일 변경 반영'}</Button>
-          </div>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ExternalFileChangeDialog
+        open={externalChangeOpen}
+        kind={externalChange?.kind}
+        error={externalError}
+        applying={applyingFiles}
+        applyDisabled={applyingFiles || saving || treePending || Boolean(pendingSaveId) || tabs.some(tab => tab.execution.status === 'running')}
+        onApply={() => { void applyExternalFiles() }}
+        onDismiss={() => { if (externalChange) { setDismissedExternalKey(externalChange.key) } }}
+      />
       <AlertDialog open={Boolean(confirmation)} onOpenChange={(open) => { if (!open) { setConfirmation(null) } }}>
         <AlertDialogContent className="workspace-confirmation-dialog" onCloseAutoFocus={(event) => {
           const trigger = tabCloseFocus.current
