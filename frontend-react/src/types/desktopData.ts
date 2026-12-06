@@ -169,10 +169,17 @@ export type EditorPreferences = {
   editorViews: { apiId: EntityId; bodyView: 'fields' | 'json' }[]
 }
 
+export type RemoteWorkspacePreview = {
+  apis: { id: EntityId; name: string; status: 'Updated' | 'New' | 'Deleted'; conflict: boolean }[]
+  workspaceChanged: boolean
+  environmentChanged: boolean
+}
+
 export type DesktopDataApi = {
   workspace: {
     open: (request: DesktopRequest<OpenWorkspace>) => Promise<DesktopResult<WorkspaceSelection>>
     create: (request: DesktopRequest<{ name: string }>) => Promise<DesktopResult<WorkspaceSelection>>
+    previewRemote: (request: DesktopRequest<{ handle: WorkspaceHandle }>) => Promise<DesktopResult<RemoteWorkspacePreview>>
     snapshot: (request: DesktopRequest<{ handle: WorkspaceHandle }>) => Promise<DesktopResult<WorkspaceSnapshot>>
     commit: (request: DesktopRequest<WorkspaceCommit>) => Promise<DesktopResult<CommittedWorkspace>>
     commitStatus: (request: DesktopRequest<{ handle: WorkspaceHandle; operationId: EntityId }>) => Promise<DesktopResult<CommitStatus>>

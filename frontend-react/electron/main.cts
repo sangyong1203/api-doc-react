@@ -59,8 +59,8 @@ function getWorkspaceService(): Promise<WorkspaceService> {
 }
 
 function registerWorkspaceIpc() {
-  for (const operation of ['open', 'create', 'snapshot', 'release', 'commit', 'commitStatus'] as const) {
-    ipcMain.handle(`workspace:${operation === 'commitStatus' ? 'commit-status' : operation}`, (event, request: unknown) => {
+  for (const operation of ['previewRemote', 'open', 'create', 'snapshot', 'release', 'commit', 'commitStatus'] as const) {
+    ipcMain.handle(`workspace:${operation === 'commitStatus' ? 'commit-status' : operation === 'previewRemote' ? 'preview-remote' : operation}`, (event, request: unknown) => {
       const trusted = !closeInProgress && isTrustedIpcSender(event, mainWindow?.webContents ?? null, devUrl)
       const owner = { windowId: event.sender.id, frame: event.senderFrame! }
       return workspaceResult(request, trusted, async payload => {

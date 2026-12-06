@@ -9,6 +9,7 @@ import type { WorkspaceRoot } from './workspace-files.cjs'
 import { validateApiEdit, WorkspaceError } from './workspace-format.cjs'
 import { WorkspaceWriter } from './workspace-writer.cjs'
 import { isHash } from './workspace-write-journal.cjs'
+import { previewRemoteWorkspace } from './workspace-git.cjs'
 import { stableJson } from './workspace-write-files.cjs'
 import { executeHttp } from './http-execution.cjs'
 import { responseFilename, writeResponseFile } from './http-response-file.cjs'
@@ -153,6 +154,23 @@ export class WorkspaceService {
     if (snapshot.workspace.id !== item.connection.workspaceId) { throw new WorkspaceError('WORKSPACE_NOT_OPEN') }
     return snapshot
   }
+  private readonly remoteChecks = new Set<string>()
+
+  async previewRemote(owner: WorkspaceOwner, input: unknown) {
+    const data = object(input, ['handle'])
+    const item = this.connection(owner, data.handle)
+    const key = item.connection.localFolderId
+    if (this.remoteChecks.has(key)) { throw new WorkspaceError('BUSY', '원격 변경을 확인하고 있습니다.') }
+    this.remoteChecks.add(key)
+    try {
+      const local = await this.snapshot(owner, input)
+      const result = await previewRemoteWorkspace(item.root.canonicalPath, local)
+      this.connection(owner, data.handle)
+      if ((await this.snapshot(owner, input)).revision !== local.revision) { throw new WorkspaceError('FILE_CONFLICT') }
+      return result
+    } finally { this.remoteChecks.delete(key) }
+  }
+
   private async historyScope(owner: WorkspaceOwner, handle: unknown, apiId: unknown) {
     uuid(apiId)
     const connection = this.connection(owner, handle).connection

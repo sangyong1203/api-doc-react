@@ -21,6 +21,7 @@ import { PayloadPicker } from '@/features/payload-presets/components/PayloadPick
 import { applyPayload, copyPayload, type PayloadPreset } from '@/features/payload-presets/types'
 import { ResponseViewer } from '@/features/request-runner/components/ResponseViewer'
 import { WorkspaceTabs } from '@/features/workspace/components/WorkspaceTabs'
+import { RemoteChangesDialog } from '@/features/workspace/components/RemoteChangesDialog'
 import { WorkspacePicker } from '@/features/workspace/components/WorkspacePicker'
 import { EnvironmentPicker } from '@/features/environments/components/EnvironmentPicker'
 import type { Environment, EnvironmentSecretEdit } from '@/features/environments/types'
@@ -164,6 +165,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
   const lookupSecret = (reference: string) => activeEnvironment && environmentSecrets.get(`${activeEnvironment.id}:${reference}`)
   const initialRequests = loaded?.requests ?? (workspace.id === INITIAL_WORKSPACE.id ? SAMPLE_REQUESTS : [])
   const [documentOpen, setDocumentOpen] = useState(false)
+  const [remoteChangesOpen, setRemoteChangesOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyByApi, setHistoryByApi] = useState<Record<string, ApiSaveHistory[]>>({})
   const [storedHistory, setStoredHistory] = useState<SaveHistorySummary[]>([])
@@ -1033,6 +1035,9 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
         <Separator orientation="vertical" className="header-divider" />
         <WorkspacePicker workspace={workspace} workspaces={workspaces} onSelect={onSelect} onCreate={onCreate} onOpen={onOpen} native={native} busy={busy} />
         <Badge className="workspace-storage-badge" variant="secondary">{loaded ? '폴더 연결' : '샘플 · 메모리'}</Badge>
+        {loaded && <Button className="workspace-remote-check" variant="outline" size="sm" onClick={() => { setRemoteChangesOpen(true) }}>
+          원격 변경 확인
+        </Button>}
         <EnvironmentPicker initialEnvironments={loaded?.environments} handle={loaded?.connection.handle}
           hasSecret={(environmentId, reference) => environmentSecrets.has(`${environmentId}:${reference}`)}
           onEnvironmentChange={setActiveEnvironment}
@@ -1122,6 +1127,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
           )}
         </Tabs>
       </div>
+      {visible && remoteChangesOpen && handle && <RemoteChangesDialog handle={handle} onClose={() => { setRemoteChangesOpen(false) }} />}
       <AlertDialog open={Boolean(confirmation)} onOpenChange={(open) => { if (!open) { setConfirmation(null) } }}>
         <AlertDialogContent className="workspace-confirmation-dialog" onCloseAutoFocus={(event) => {
           const trigger = tabCloseFocus.current
