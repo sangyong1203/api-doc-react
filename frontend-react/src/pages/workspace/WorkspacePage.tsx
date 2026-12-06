@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Braces, FolderOpen } from 'lucide-react'
+import { Braces, FolderOpen, X } from 'lucide-react'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { ApiDocumentationDialog } from '@/features/documentation/components/ApiDocumentationDialog'
 import { ApiDocumentationEditor } from '@/features/documentation/components/ApiDocumentationEditor'
@@ -53,9 +53,30 @@ function copyActiveFields(fields: RequestField[]): Array<Pick<RequestField, 'nam
 
 const INITIAL_WORKSPACE: Workspace = { id: 'robot-workspace', name: 'Robot workspace' }
 
-type SessionWorkspace = Workspace & { loaded?: FolderWorkspace; editorPreferences?: EditorPreferences }
+type SessionWorkspace = Workspace & { loaded?: FolderWorkspace; editorPreferences?: EditorPreferences; editorPreferencesWarning?: string }
 type TreeFolder = { id: string; name: string; apiIds: string[] }
 type TreeCollection = TreeFolder & { folders: TreeFolder[] }
+
+function WorkspaceToast({ message, severity, className }: { message: string; severity: 'error' | 'warning' | 'info'; className: string }) {
+  const [dismissed, setDismissed] = useState(false)
+  if (dismissed) { return null }
+  const alert = severity === 'error'
+  const label = alert ? '오류' : severity === 'warning' ? '경고' : '안내'
+  const color = alert ? 'border-error/40 text-error' : severity === 'warning' ? 'border-warning/40 text-warning' : 'text-popover-foreground'
+  return (
+    <div className={`${className} pointer-events-auto flex items-start gap-3 rounded-md border bg-popover px-4 py-3 text-sm shadow-lg ${color}`}>
+      <p className="workspace-toast-message min-w-0 flex-1 break-words pt-1" role={alert ? 'alert' : 'status'}>
+        <span className="font-semibold">{label}</span>{' '}{message}
+      </p>
+      <Button type="button" variant="ghost" size="icon-sm" aria-label={`${label} 알림 닫기`}
+        onClick={(event) => {
+          const workspace = event.currentTarget.closest('.workspace-page')
+          workspace?.querySelector<HTMLElement>('.workspace-name')?.focus()
+          setDismissed(true)
+        }}><X aria-hidden="true" /></Button>
+    </div>
+  )
+}
 
 function shiftTreeItem<T extends { id: string }>(items: T[], id: string, direction: -1 | 1) {
   const index = items.findIndex(item => item.id === id)
@@ -99,9 +120,9 @@ export function WorkspacePage() {
           const editor = await window.apidocDesktop?.personal.editorPreferences({
             requestId: crypto.randomUUID(), payload: { handle: connection.handle },
           })
-          if (editor && !editor.ok) { setFolderError(editor.error.message) }
           setWorkspaces(current => [...current, { ...loaded.workspace, loaded,
-            editorPreferences: editor?.ok ? editor.data ?? undefined : undefined }])
+            editorPreferences: editor?.ok ? editor.data ?? undefined : undefined,
+            editorPreferencesWarning: editor && !editor.ok ? `탭 설정을 불러오지 못했습니다. ${editor.error.message}` : undefined }])
           setSelectedId(loaded.workspace.id)
         } catch {
           await desktop.release({ requestId: crypto.randomUUID(), payload: { handle: connection.handle } })
@@ -187,7 +208,11 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
   const [treePending, setTreePending] = useState(false)
   const [treeError, setTreeError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const [externalChange, setExternalChange] = useState<'changed' | 'unreadable' | null>(null)
+  const [externalChange, setExternalChange] = useState<{ kind: 'changed' | 'unreadable'; key: string } | null>(null)
+  const [dismissedExternalKey, setDismissedExternalKey] = useState<string | null>(null)
+  const [fileCheckInfo, setFileCheckInfo] = useState<{ message: string } | null>(null)
+  const checkFilesRef = useRef<(() => Promise<void>) | null>(null)
+  const externalDialogReturnFocus = useRef<HTMLElement | null>(null)
   const [externalError, setExternalError] = useState<string | null>(null)
   const [applyingFiles, setApplyingFiles] = useState(false)
   const [pendingSaveId, setPendingSaveId] = useState<string | null>(null)
@@ -264,7 +289,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
   }, [])
 
   const handle = loaded?.connection.handle
-  const [editorPreferencesError, setEditorPreferencesError] = useState<string | null>(null)
+  const [editorPreferencesError, setEditorPreferencesError] = useState<string | null>(workspace.editorPreferencesWarning ?? null)
   const editorSettings = JSON.stringify({
     openTabs: tabs.slice(0, 200).map(tab => ({ apiId: tab.request.id, selectedPresetId: tab.selectedPresetId })),
     activeApiId: activeId,
@@ -290,27 +315,49 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
     const { snapshot } = desktop
     const workspaceHandle = handle
     let stopped = false, checking = false
-    async function checkFiles() {
+    let manualRequested = false
+    async function checkFiles(manual = false) {
       const base = snapshotRef.current
-      if (!base || checking || saveBusy.current || treeSave.current || folderSave.current) { return }
+      if (!base || saveBusy.current || treeSave.current || folderSave.current) { return }
+      if (manual) {
+        manualRequested = true
+        setFileCheckInfo(null)
+      }
+      if (checking) { return }
       checking = true
       try {
         const result = await snapshot({ requestId: crypto.randomUUID(), payload: { handle: workspaceHandle } })
         if (!stopped && !saveBusy.current && !treeSave.current && !folderSave.current && snapshotRef.current === base) {
-          const state = result.ok
-            ? result.data.revision === base.revision ? null : 'changed'
-            : 'unreadable'
-          setExternalChange(state)
-          if (!state) { setExternalError(null) }
+          if (result.ok && result.data.revision === base.revision) {
+            setExternalChange(null)
+            setExternalError(null)
+            setDismissedExternalKey(null)
+            if (manualRequested) { setFileCheckInfo({ message: '외부 파일 변경이 없습니다.' }) }
+          } else {
+            const change = result.ok
+              ? { kind: 'changed' as const, key: result.data.revision }
+              : { kind: 'unreadable' as const, key: 'unreadable' }
+            setExternalChange(current => current?.key === change.key ? current : change)
+            setFileCheckInfo(null)
+            if (manualRequested) { setDismissedExternalKey(null) }
+          }
         }
       } catch {
-        if (!stopped && !saveBusy.current && !treeSave.current && !folderSave.current && snapshotRef.current === base) { setExternalChange('unreadable') }
-      } finally { checking = false }
+        if (!stopped && !saveBusy.current && !treeSave.current && !folderSave.current && snapshotRef.current === base) {
+          setExternalChange(current => current?.kind === 'unreadable' ? current : { kind: 'unreadable', key: 'unreadable' })
+          setFileCheckInfo(null)
+          if (manualRequested) { setDismissedExternalKey(null) }
+        }
+      } finally { checking = false; manualRequested = false }
     }
-    void checkFiles()
-    const interval = window.setInterval(() => { void checkFiles() }, 3000)
-    window.addEventListener('focus', checkFiles)
-    return () => { stopped = true; window.clearInterval(interval); window.removeEventListener('focus', checkFiles) }
+    const onWindowFocus = () => { void checkFiles() }
+    checkFilesRef.current = () => checkFiles(true)
+    window.addEventListener('focus', onWindowFocus)
+    return () => {
+      stopped = true
+      checkFilesRef.current = null
+      window.removeEventListener('focus', onWindowFocus)
+    }
   }, [handle, visible])
 
   function showWorkspaceSnapshot(snapshot: WorkspaceSnapshot, base: WorkspaceSnapshot): string | null {
@@ -360,7 +407,7 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
     setExternalError(null)
     try {
       const result = await desktop.snapshot({ requestId: crypto.randomUUID(), payload: { handle: loaded.connection.handle } })
-      if (!result.ok) { setExternalChange('unreadable'); setExternalError(result.error.message); return }
+      if (!result.ok) { setExternalChange({ kind: 'unreadable', key: 'unreadable' }); setExternalError(result.error.message); return }
       if (result.data.revision === base.revision) { setExternalChange(null); return }
       const error = showWorkspaceSnapshot(result.data, base)
       if (error) { setExternalError(error); return }
@@ -1079,6 +1126,12 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
         <Separator orientation="vertical" className="header-divider" />
         <WorkspacePicker workspace={workspace} workspaces={workspaces} onSelect={onSelect} onCreate={onCreate} onOpen={onOpen} native={native} busy={busy} />
         <Badge className="workspace-storage-badge" variant="secondary">{loaded ? '폴더 연결' : '샘플 · 메모리'}</Badge>
+        {loaded && (
+          <Button className="workspace-external-review" variant="outline" size="sm" disabled={busy || saving || applyingFiles || treePending || Boolean(pendingSaveId)}
+            onClick={() => { void checkFilesRef.current?.() }}>
+            파일 상태 확인
+          </Button>
+        )}
         {loaded && <Button className="workspace-remote-check" variant="outline" size="sm" onClick={() => { setRemoteChangesOpen(true) }}>
           원격 변경 확인
         </Button>}
@@ -1090,13 +1143,13 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
           onSave={loaded ? saveEnvironments : undefined} busy={busy || saving || applyingFiles || treePending || Boolean(pendingSaveId)} pending={treePending} />
       </header>
       <Separator />
-      {editorPreferencesError && <p className="workspace-preferences-error px-4 py-2 text-sm text-error" role="status">{editorPreferencesError}</p>}
-      {folderError && <p className="workspace-folder-error px-4 py-2 text-sm text-error" role="alert">{folderError}</p>}
-      {externalChange && <div className="workspace-external-change flex items-center gap-3 px-4 py-2 text-sm" role="status">
-        <span>{externalError ?? (externalChange === 'changed' ? '작업 폴더의 파일이 외부에서 변경됐습니다.' : '작업 폴더의 파일을 확인할 수 없습니다. 파일 변경이 끝난 후 다시 시도해 주세요.')}</span>
-        <Button variant="outline" size="sm" disabled={applyingFiles || saving || treePending || Boolean(pendingSaveId) || Boolean(editTarget || deleteTarget || confirmation) || tabs.some(tab => tab.execution.status === 'running')} onClick={() => { void applyExternalFiles() }}>파일 변경 반영</Button>
-      </div>}
-      {loaded && <p className="workspace-storage-notice px-4 py-2 text-xs text-muted-foreground" role="status">저장은 명세, 입력 세트 관리 변경, 선택한 세트의 공유 값을 파일에 반영합니다. 실행은 현재 편집값으로 실제 HTTP 요청을 보냅니다.</p>}
+      {visible && (folderError || editorPreferencesError || fileCheckInfo) && (
+        <div className="workspace-toasts pointer-events-none fixed top-4 left-1/2 z-40 flex w-[min(32rem,calc(100%-2rem))] -translate-x-1/2 flex-col gap-2">
+          {folderError && <WorkspaceToast key={`folder:${folderError}`} message={folderError} severity="error" className="workspace-folder-error" />}
+          {editorPreferencesError && <WorkspaceToast key={`preferences:${editorPreferencesError}`} message={editorPreferencesError} severity="warning" className="workspace-preferences-error" />}
+          {fileCheckInfo && <WorkspaceToast message={fileCheckInfo.message} severity="info" className="workspace-file-check-notice" />}
+        </div>
+      )}
       <div className="workspace-body">
         <CollectionSidebar readOnly={saving || treePending || applyingFiles} collections={collections} folders={folders} requests={requests} selectedId={activeId ?? undefined} onSelect={openRequest} onEdit={beginEdit}
           onDuplicateApi={loaded ? request => beginEdit({ kind: 'api', collectionId: request.collectionId, folderId: request.folderId, copySource: request }) : undefined}
@@ -1177,6 +1230,32 @@ function WorkspaceSession({ workspace, workspaces, visible, onSelect, onCreate, 
         onClose={() => { setRemoteChangesOpen(false) }} />}
       {visible && gitLocalReviewOpen && handle && <GitLocalReviewDialog handle={handle} trigger={gitLocalReviewTrigger}
         onClose={() => { setGitLocalReviewOpen(false) }} />}
+      <AlertDialog open={Boolean(visible && externalChange && externalChange.key !== dismissedExternalKey
+        && !busy && !editTarget && !deleteTarget && !confirmation && !documentOpen && !historyOpen && !remoteChangesOpen && !gitLocalReviewOpen)}
+        onOpenChange={(open) => { if (!open && externalChange) { setDismissedExternalKey(externalChange.key) } }}>
+        <AlertDialogContent className="workspace-external-change"
+          onOpenAutoFocus={() => { externalDialogReturnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null }}
+          onCloseAutoFocus={(event) => {
+            const previous = externalDialogReturnFocus.current
+            externalDialogReturnFocus.current = null
+            if (previous?.isConnected) {
+              event.preventDefault()
+              previous.focus()
+            }
+          }}>
+          <AlertDialogTitle>{externalChange?.kind === 'unreadable' ? '작업 파일 확인 실패' : '외부 파일 변경 확인'}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {externalError ?? (externalChange?.kind === 'unreadable'
+              ? '작업 폴더의 파일을 확인할 수 없습니다. 파일 변경이 끝난 후 다시 시도해 주세요.'
+              : '작업 폴더의 파일이 외부에서 변경됐습니다. 변경 내용을 반영할까요?')}
+          </AlertDialogDescription>
+          <div className="workspace-external-actions flex justify-end gap-2">
+            <AlertDialogCancel asChild><Button className="workspace-external-later" variant="outline">나중에</Button></AlertDialogCancel>
+            <Button className="workspace-external-apply" disabled={applyingFiles || saving || treePending || Boolean(pendingSaveId) || tabs.some(tab => tab.execution.status === 'running')}
+              onClick={() => { void applyExternalFiles() }}>{applyingFiles ? '확인 중…' : '파일 변경 반영'}</Button>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog open={Boolean(confirmation)} onOpenChange={(open) => { if (!open) { setConfirmation(null) } }}>
         <AlertDialogContent className="workspace-confirmation-dialog" onCloseAutoFocus={(event) => {
           const trigger = tabCloseFocus.current

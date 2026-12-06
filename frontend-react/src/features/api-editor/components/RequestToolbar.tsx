@@ -1,4 +1,5 @@
-import { FileText, History, Play, Save, Square } from 'lucide-react'
+import { CircleHelp, FileText, History, Play, Save, Square } from 'lucide-react'
+import { Popover } from 'radix-ui'
 import { Badge } from '@/components/ui/badge'
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb'
 import { Button } from '@/components/ui/button'
@@ -8,6 +9,22 @@ import { HttpMethodBadge } from '@/components/HttpMethodBadge'
 import type { HttpMethod, SampleRequest } from '@/features/workspace/types'
 
 const METHODS: HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
+
+function RequestActionHelp({ label, text }: { label: string; text: string }) {
+  return (
+    <Popover.Root>
+      <Popover.Trigger asChild>
+        <Button className="request-action-help" type="button" variant="ghost" size="icon-xs" aria-label={label}>
+          <CircleHelp aria-hidden="true" />
+        </Button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content className="request-action-help-content z-50 w-64 max-w-[calc(100vw-2rem)] rounded-md border bg-popover p-3 text-sm text-popover-foreground shadow-md"
+          aria-label={label} align="end" sideOffset={6}>{text}</Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  )
+}
 
 type RequestToolbarProps = {
   fileWorkspace?: boolean
@@ -51,6 +68,7 @@ export function RequestToolbar({ request, collectionName, folderName, dirty, run
           <Button className="request-save text-xs" variant="outline" size="sm" disabled={saving || saveBlocked || (!dirty && !savePending)} onClick={onSave}>
             <Save aria-hidden="true" />{saving ? '저장 중…' : savePending ? '저장 상태 확인' : '저장'}
           </Button>
+          {fileWorkspace && <RequestActionHelp label="저장 도움말" text="API 명세, 입력 세트 관리 변경, 선택한 세트의 공유 값을 작업 폴더의 파일에 저장합니다." />}
           <Button className="request-document text-xs" variant="outline" size="sm" onClick={onDocument}>
             <FileText aria-hidden="true" />문서
           </Button>
@@ -89,6 +107,7 @@ export function RequestToolbar({ request, collectionName, folderName, dirty, run
               <Play aria-hidden="true" />{fileWorkspace ? '실행' : '샘플 실행'}
             </Button>
           )}
+          {fileWorkspace && <RequestActionHelp label="실행 도움말" text="저장 여부와 관계없이 현재 편집값으로 실제 HTTP 요청을 보냅니다." />}
         </div>
       </div>
     </section>
