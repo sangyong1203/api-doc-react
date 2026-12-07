@@ -23,7 +23,7 @@ import type { Environment, EnvironmentSecretEdit } from '@/features/environments
 import { SAMPLE_COLLECTIONS, SAMPLE_FOLDERS, SAMPLE_REQUESTS } from '@/features/workspace/fixtures/sampleWorkspace'
 import type { SampleRequest, Workspace, WorkspaceTab } from '@/features/workspace/types'
 import { decodeFolderWorkspace, encodeApiEdit } from '@/features/workspace/storageModel'
-import { managedApi, type CommittedWorkspace, type EditorPreferences, type PutDocument, type SharedApi, type WorkspaceCommit, type WorkspaceSnapshot } from '@/types/desktopData'
+import { managedApi, type EditorPreferences, type SharedApi, type WorkspaceCommit, type WorkspaceSnapshot } from '@/types/desktopData'
 import type { FolderWorkspace } from '@/features/workspace/storageModel'
 import type { CreateWorkspaceResult } from '@/features/workspace/types'
 import { useAppCloseProtection } from '@/hooks/useAppCloseProtection'
@@ -33,12 +33,13 @@ import { WorkspaceConfirmationDialog } from './WorkspaceConfirmationDialog'
 import { WorkspaceHeader } from './WorkspaceHeader'
 import { WorkspaceToasts } from './WorkspaceToasts'
 import { useWorkspaceConfirmation } from './useWorkspaceConfirmation'
-import { useWorkspaceDelete, type TreeCollection } from './useWorkspaceDelete'
+import { useWorkspaceDelete } from './useWorkspaceDelete'
 import { useWorkspaceEditorPreferences } from './useWorkspaceEditorPreferences'
 import { useWorkspaceFileChanges } from './useWorkspaceFileChanges'
 import { useWorkspaceRequestExecution } from './useWorkspaceRequestExecution'
 import { preparePresetRequest, useWorkspaceRequestSave } from './useWorkspaceRequestSave'
 import { useWorkspaceSaveHistory } from './useWorkspaceSaveHistory'
+import { useWorkspaceTreePersistence } from './useWorkspaceTreePersistence'
 import { createInitialPreset, createTab, restoreEditorTabs } from './workspaceEditorTabs'
 
 export type SessionWorkspace = Workspace & { loaded?: FolderWorkspace; editorPreferences?: EditorPreferences; editorPreferencesWarning?: string }
@@ -86,9 +87,6 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   const [requestError, setRequestError] = useState<{ id: string; message: string; kind?: 'success' } | null>(null)
   const snapshotRef = useRef(loaded?.snapshot)
   const saveBusy = useRef(false)
-  const treeSave = useRef<WorkspaceCommit | null>(null)
-  const [treePending, setTreePending] = useState(false)
-  const [treeError, setTreeError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const { confirmation, requestConfirmation, dismissConfirmation, restoreConfirmationFocus } = useWorkspaceConfirmation()
   const [editTarget, setEditTarget] = useState<CollectionDialogTarget | null>(null)
@@ -117,15 +115,9 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   const { saveFolderRequest, pendingSaveId, saveUnconfirmed, getPendingSaveApiId, collectSharedPresets } = useWorkspaceRequestSave({
     connection: loaded?.connection,
     getSnapshot,
-    canSave: () => !saveBusy.current && !treeSave.current,
-    setSaveInProgress: inProgress => {
-      saveBusy.current = inProgress
-      setSaving(inProgress)
-    },
-    onSavedSnapshot: snapshot => {
-      snapshotRef.current = snapshot
-      onSnapshot(snapshot)
-    },
+    canSave: canSaveRequest,
+    setSaveInProgress,
+    onSavedSnapshot,
     presetsByApi,
     defaultPresets,
     presetDirty,
@@ -136,7 +128,19 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     setRequests,
     setRequestError,
   })
-  const canUseWorkspaceFiles = useCallback(() => !saveBusy.current && !treeSave.current && !getPendingSaveApiId(), [getPendingSaveApiId])
+  const { persistTree, treePending, treeError, setTreeError, hasTreeSave, hasEnvironmentSave } = useWorkspaceTreePersistence({
+    connection: loaded?.connection,
+    getSnapshot,
+    canSave: () => !saveBusy.current && !getPendingSaveApiId(),
+    setSaveInProgress,
+    onSavedSnapshot,
+    tabs, setTabs, setActiveId, setCollections, setFolders, setRequests, mergePresetRefresh,
+  })
+  const canUseWorkspaceFiles = useCallback(() => !saveBusy.current && !hasTreeSave() && !getPendingSaveApiId(), [hasTreeSave, getPendingSaveApiId])
+
+  function canSaveRequest() {
+    return !saveBusy.current && !hasTreeSave()
+  }
   const {
     historyOpen, historyEntries, historyBusy, historyError, openHistory, closeHistory,
     restoreHistoryEntry, recordSampleHistory, removeSampleHistory,
@@ -229,94 +233,14 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     }
   }
 
-  async function persistTree(edit?: (items: TreeCollection[]) => void, apiManagement?: WorkspaceCommit['apiManagement'], apiPut?: PutDocument,
-    environmentEdit?: { ids: string[]; changes: WorkspaceCommit['changes'] }): Promise<string | null> {
-    const desktop = window.apidocDesktop?.workspace, snapshot = snapshotRef.current
-    if (!loaded || !desktop || !snapshot || saveBusy.current || getPendingSaveApiId()) { return '먼저 진행 중인 저장 작업을 확인해 주세요.' }
-    const submitting = Boolean(edit || environmentEdit)
-    if (submitting && treeSave.current) { return '먼저 관리 변경의 저장 결과를 확인해 주세요.' }
-    if (submitting) {
-      const manifest = JSON.parse(snapshot.workspace.json) as { collections: TreeCollection[]; environmentIds: string[] }
-      edit?.(manifest.collections)
-      if (environmentEdit) { manifest.environmentIds = environmentEdit.ids }
-      const apiIds = new Set(manifest.collections.flatMap(item => [...item.apiIds, ...item.folders.flatMap(folder => folder.apiIds)]))
-      treeSave.current = { handle: loaded.connection.handle, operationId: crypto.randomUUID(), expectedRevision: snapshot.revision,
-        ...(apiManagement ? { apiManagement } : {}),
-        ...(environmentEdit ? { environmentManagement: true as const } : {}),
-        changes: [{ action: 'put', kind: 'workspace', id: snapshot.workspace.id, expectedHash: snapshot.workspace.hash, json: JSON.stringify(manifest) },
-          ...(apiPut ? [apiPut] : []),
-          ...(environmentEdit?.changes ?? []),
-          ...snapshot.apis.filter(item => !apiIds.has(item.id)).map(item => ({ action: 'delete' as const, kind: 'api' as const, id: item.id, expectedHash: item.hash }))] }
-    }
-    const payload = treeSave.current
-    if (!payload) { return null }
-    saveBusy.current = true
-    setSaving(true)
-    function clearPending() {
-      treeSave.current = null
-      setTreePending(false)
-    }
-    try {
-      let result: CommittedWorkspace
-      if (submitting) {
-        const response = await desktop.commit({ requestId: crypto.randomUUID(), payload })
-        if (!response.ok) {
-          if (['IPC_TIMEOUT', 'IPC_UNAVAILABLE', 'WORKSPACE_RECOVERY_REQUIRED'].includes(response.error.code)) { setTreePending(true) }
-          else { clearPending() }
-          return response.error.message
-        }
-        result = response.data
-      } else {
-        const response = await desktop.commitStatus({ requestId: crypto.randomUUID(), payload: { handle: payload.handle, operationId: payload.operationId } })
-        if (!response.ok) { return response.error.message }
-        if (response.data.status === 'failed') { clearPending(); return response.data.error.message }
-        if (response.data.status !== 'committed') { return '아직 저장 결과를 확인할 수 없습니다.' }
-        result = response.data.result
-      }
-      const response = await desktop.snapshot({ requestId: crypto.randomUUID(), payload: { handle: payload.handle } })
-      if (!response.ok || response.data.revision !== result.revision) {
-        setTreePending(true)
-        return '저장은 완료됐지만 화면에 적용할 파일 상태를 확인하지 못했습니다.'
-      }
-      const next = decodeFolderWorkspace(loaded.connection, response.data)
-      const locations = new Map(next.requests.map(request => [request.id, request]))
-      const remaining = tabs.find(tab => locations.has(tab.request.id))
-      const created = payload.changes.find(change => change.kind === 'api' && change.action === 'put' && change.expectedHash === null)
-      const newRequest = created && locations.get(created.id)
-      snapshotRef.current = response.data
-      onSnapshot(response.data, payload.environmentManagement ? next : undefined)
-      setCollections(next.collections)
-      setFolders(next.folders)
-      setRequests(next.requests)
-      mergePresetRefresh(next, snapshot)
-      setTabs(current => {
-        const updated = current.flatMap(tab => {
-          const request = locations.get(tab.request.id)
-          if (!request) { return [] }
-          const patch = { collectionId: request.collectionId, folderId: request.folderId,
-            ...(request.name !== tab.saved.name ? { name: request.name } : {}),
-            ...(request.method !== tab.saved.method ? { method: request.method } : {}),
-            ...(request.url !== tab.saved.url ? { url: request.url } : {}) }
-          return [{ ...tab, request: { ...tab.request, ...patch }, saved: { ...tab.saved, ...patch } }]
-        })
-        if (newRequest && !updated.some(tab => tab.request.id === newRequest.id)) {
-          updated.push(createTab(newRequest, next.presetsByApi[newRequest.id]?.find(item => item.id === next.defaultPresets[newRequest.id])))
-        }
-        return updated
-      })
-      setActiveId(current => newRequest?.id ?? (current && !locations.has(current) ? remaining?.request.id ?? null : current))
-      clearPending()
-      setTreeError(result.personalCleanup === 'failed' || result.personalCleanup === 'unknown'
-        ? 'API 파일을 삭제했습니다. 개인 저장 이력과 탭 설정의 정리 결과를 확인하지 못했습니다.'
-        : null)
-      return null
-    } catch {
-      setTreePending(true)
-      return '저장 결과를 확인하지 못했습니다. 저장 상태를 다시 확인해 주세요.'
-    } finally {
-      saveBusy.current = false
-      setSaving(false)
-    }
+  function setSaveInProgress(inProgress: boolean) {
+    saveBusy.current = inProgress
+    setSaving(inProgress)
+  }
+
+  function onSavedSnapshot(snapshot: WorkspaceSnapshot, refreshed?: FolderWorkspace) {
+    snapshotRef.current = snapshot
+    onSnapshot(snapshot, refreshed)
   }
 
   function retainEnvironmentSecrets(environments: Environment[], edits: EnvironmentSecretEdit[] = []) {
@@ -335,7 +259,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   }
 
   async function saveEnvironments(environments: Environment[], edits: EnvironmentSecretEdit[]): Promise<string | null> {
-    if (treeSave.current?.environmentManagement && treePending) {
+    if (hasEnvironmentSave() && treePending) {
       const error = await persistTree()
       if (!error) { retainEnvironmentSecrets(environments, edits) }
       return error
