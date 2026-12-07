@@ -1,6 +1,6 @@
 import { serializeBody, withDefaultBodyView } from '@/features/api-editor/requestSchema'
 import { applyPayload, copyPayload, type PayloadPreset } from '@/features/payload-presets/types'
-import type { FolderWorkspace } from '@/features/workspace/storageModel'
+import type { FolderWorkspace } from '../storageModel'
 import type { SampleRequest, WorkspaceTab } from '@/features/workspace/types'
 import type { EditorPreferences } from '@/types/desktopData'
 

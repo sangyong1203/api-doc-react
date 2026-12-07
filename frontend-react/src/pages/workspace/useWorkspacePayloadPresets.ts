@@ -5,8 +5,8 @@ import { decodeFolderWorkspace, encodeApiEdit, type FolderWorkspace } from '@/fe
 import type { SampleRequest, WorkspaceTab } from '@/features/workspace/types'
 import type { SharedApi, WorkspaceSnapshot } from '@/types/desktopData'
 import type { useWorkspaceConfirmation } from './useWorkspaceConfirmation'
-import { preparePresetRequest, type useWorkspaceRequestSave } from './useWorkspaceRequestSave'
-import { createInitialPreset } from './workspaceEditorTabs'
+import { preparePresetRequest, type useWorkspaceRequestSave } from '@/features/workspace/persistence/useWorkspaceRequestSave'
+import { createInitialPreset } from '@/features/workspace/tabs/workspaceEditorTabs'
 
 type PayloadPresetsOptions = {
   loaded: FolderWorkspace | undefined

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { WorkspaceTab } from '@/features/workspace/types'
+import type { WorkspaceTab } from '../types'
 import type { EditorPreferences } from '@/types/desktopData'
 
 /** 편집 내용과 별개로 열린 탭의 구성만 개인 설정에 저장합니다. */

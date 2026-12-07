@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { importBody } from '@/features/api-editor/requestSchema'
 import { applyPayload, copyPayload, type PayloadPreset } from '@/features/payload-presets/types'
-import { decodeFolderWorkspace, encodeApiEdit } from '@/features/workspace/storageModel'
+import { decodeFolderWorkspace, encodeApiEdit } from '../storageModel'
 import type { SampleRequest, WorkspaceTab } from '@/features/workspace/types'
 import type { CommittedWorkspace, SharedApi, WorkspaceCommit, WorkspaceConnection, WorkspaceSnapshot } from '@/types/desktopData'
 

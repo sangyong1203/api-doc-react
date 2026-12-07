@@ -1,9 +1,8 @@
 import { useState } from 'react'
-import { copyHistoryRequest, restoreHistoryRequest, type ApiSaveHistory } from '@/features/history/types'
+import { copyHistoryRequest, restoreHistoryRequest, type ApiSaveHistory } from '../types'
 import { decodeHistoryRequest } from '@/features/workspace/storageModel'
 import type { SampleRequest, WorkspaceTab } from '@/features/workspace/types'
 import type { SaveHistorySummary, WorkspaceConnection, WorkspaceSnapshot } from '@/types/desktopData'
-import type { WorkspaceConfirmation } from './useWorkspaceConfirmation'
 
 type SaveHistoryOptions = {
   connection: WorkspaceConnection | undefined
@@ -14,7 +13,7 @@ type SaveHistoryOptions = {
   /** 이력 응답이 도착했을 때 해당 API 탭의 최신 상태를 읽습니다. */
   getTab: (apiId: string) => WorkspaceTab | undefined
   updateTab: (apiId: string, update: (tab: WorkspaceTab) => WorkspaceTab) => void
-  requestConfirmation: (confirmation: WorkspaceConfirmation) => void
+  requestConfirmation: (confirmation: { title: string; description: string; actionLabel: string; onConfirm: () => void }) => void
   clearRequestNotice: () => void
 }
 

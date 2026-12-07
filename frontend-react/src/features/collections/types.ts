@@ -14,3 +14,14 @@ export type CollectionFormValues = {
 }
 
 export type CollectionDeleteTarget = { kind: 'collection' | 'folder' | 'api'; id: string; name: string }
+
+export type CollectionDeleteImpact = {
+  /** 컬렉션 삭제 시 함께 없어지는 폴더 수입니다. */
+  folderCount: number
+  apiCount: number
+  tabCount: number
+  /** 삭제 대상 API의 열린 탭 중 미저장 편집이 있는 수입니다. */
+  dirtyCount: number
+  /** 삭제 대상 API의 열린 탭 중 실행 중인 요청이 있는 수입니다. */
+  runningCount: number
+}

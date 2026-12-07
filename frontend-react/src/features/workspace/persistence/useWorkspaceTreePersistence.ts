@@ -2,8 +2,8 @@ import { useCallback, useRef, useState, type Dispatch, type SetStateAction } fro
 import { decodeFolderWorkspace, type FolderWorkspace } from '@/features/workspace/storageModel'
 import type { WorkspaceTab } from '@/features/workspace/types'
 import type { CommittedWorkspace, PutDocument, WorkspaceCommit, WorkspaceConnection, WorkspaceSnapshot } from '@/types/desktopData'
-import type { TreeCollection } from './useWorkspaceDelete'
-import { createTab } from './workspaceEditorTabs'
+import type { TreeCollection } from './types'
+import { createTab } from '@/features/workspace/tabs/workspaceEditorTabs'
 
 type WorkspaceTreePersistenceOptions = {
   connection: WorkspaceConnection | undefined

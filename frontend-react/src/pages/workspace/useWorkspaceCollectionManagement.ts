@@ -4,8 +4,8 @@ import type { FolderWorkspace } from '@/features/workspace/storageModel'
 import type { SampleRequest, WorkspaceTab } from '@/features/workspace/types'
 import type { PayloadPreset } from '@/features/payload-presets/types'
 import { managedApi, type SharedApi, type WorkspaceSnapshot } from '@/types/desktopData'
-import type { useWorkspaceTreePersistence } from './useWorkspaceTreePersistence'
-import { createInitialPreset, createTab } from './workspaceEditorTabs'
+import type { useWorkspaceTreePersistence } from '@/features/workspace/persistence/useWorkspaceTreePersistence'
+import { createInitialPreset, createTab } from '@/features/workspace/tabs/workspaceEditorTabs'
 
 type CollectionManagementOptions = Pick<ReturnType<typeof useWorkspaceTreePersistence>, 'persistTree' | 'setTreeError'> & {
   fileWorkspace: boolean

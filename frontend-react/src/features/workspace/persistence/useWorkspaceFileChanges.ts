@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { decodeFolderWorkspace, type FolderWorkspace } from '@/features/workspace/storageModel'
 import type { WorkspaceTab } from '@/features/workspace/types'
 import type { RemoteWorkspaceCheck, WorkspaceConnection, WorkspaceSnapshot } from '@/types/desktopData'
-import { createTab } from './workspaceEditorTabs'
+import { createTab } from '../tabs/workspaceEditorTabs'
 
 type WorkspaceFileChangesOptions = {
   connection: WorkspaceConnection | undefined

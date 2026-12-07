@@ -6,6 +6,7 @@ import { createSampleResponse } from '@/features/workspace/fixtures/sampleWorksp
 import type { RequestField, SampleRequest, WorkspaceTab } from '@/features/workspace/types'
 import type { HttpRequestBody } from '@/types/desktopData'
 
+/** 응답이 없어도 서버가 요청을 처리했을 수 있으므로 재전송 전 확인을 안내합니다. */
 const missingResponseMessage = '응답을 받지 못했습니다. 요청을 다시 보내기 전에 서버에서 처리 성공 여부를 확인해 주세요.'
 
 function copyActiveFields(fields: RequestField[]): Array<Pick<RequestField, 'name' | 'value'>> {

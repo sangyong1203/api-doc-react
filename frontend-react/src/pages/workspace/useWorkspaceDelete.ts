@@ -1,21 +1,8 @@
 import { useState } from 'react'
-import type { CollectionDeleteTarget } from '@/features/collections/types'
-import type { SampleRequest, WorkspaceCollection, WorkspaceFolder, WorkspaceTab } from '@/features/workspace/types'
+import type { CollectionDeleteImpact, CollectionDeleteTarget } from '@/features/collections/types'
+import type { TreeCollection } from '@/features/workspace/persistence/types'
+import type { SampleRequest, WorkspaceFolder, WorkspaceTab } from '@/features/workspace/types'
 import type { WorkspaceCommit } from '@/types/desktopData'
-
-type TreeFolder = WorkspaceCollection & { apiIds: string[] }
-export type TreeCollection = TreeFolder & { folders: TreeFolder[] }
-
-export type CollectionDeleteImpact = {
-  /** 컬렉션 삭제 시 함께 없어지는 폴더 수입니다. */
-  folderCount: number
-  apiCount: number
-  tabCount: number
-  /** 삭제 대상 API의 열린 탭 중 미저장 편집이 있는 수입니다. */
-  dirtyCount: number
-  /** 삭제 대상 API의 열린 탭 중 실행 중인 요청이 있는 수입니다. */
-  runningCount: number
-}
 
 type WorkspaceDeleteOptions = {
   fileWorkspace: boolean

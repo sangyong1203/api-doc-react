@@ -1,16 +1,19 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { PayloadPreset } from '@/features/payload-presets/types'
 import type { FolderWorkspace } from '@/features/workspace/storageModel'
 import type { SampleRequest, WorkspaceTab } from '@/features/workspace/types'
 import type { EditorPreferences, WorkspaceSnapshot } from '@/types/desktopData'
-import type { useWorkspaceConfirmation } from './useWorkspaceConfirmation'
 import { createInitialPreset, createTab, restoreEditorTabs } from './workspaceEditorTabs'
 
 type CloseTabOptions = {
   getSnapshot: () => WorkspaceSnapshot | undefined
   getPendingSaveApiId: () => string | null
   isDirty: (tab: WorkspaceTab, snapshot: WorkspaceSnapshot | undefined) => boolean
-  requestConfirmation: ReturnType<typeof useWorkspaceConfirmation>['requestConfirmation']
+  /** 닫기 취소 후 포커스를 돌려줄 버튼을 확인창에 전달합니다. */
+  requestConfirmation: (
+    confirmation: { title: string; description: ReactNode; actionLabel: string; onConfirm: () => void },
+    trigger?: HTMLButtonElement,
+  ) => void
   discardPresetEdits: (apiId: string, snapshot: WorkspaceSnapshot | undefined) => void
   discardSampleExecution: (apiId: string) => void
   setRequestError: (error: { id: string; message: string }) => void

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { Environment, EnvironmentSecretEdit } from '@/features/environments/types'
 import type { WorkspaceCommit, WorkspaceSnapshot } from '@/types/desktopData'
-import type { useWorkspaceTreePersistence } from './useWorkspaceTreePersistence'
+import type { useWorkspaceTreePersistence } from '@/features/workspace/persistence/useWorkspaceTreePersistence'
 
 type WorkspaceEnvironmentsOptions = Pick<ReturnType<typeof useWorkspaceTreePersistence>, 'persistTree' | 'hasEnvironmentSave' | 'treePending'> & {
   getSnapshot: () => WorkspaceSnapshot | undefined

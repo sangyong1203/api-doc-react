@@ -1,7 +1,7 @@
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import type { CollectionDeleteTarget } from '@/features/collections/types'
-import type { CollectionDeleteImpact } from './useWorkspaceDelete'
+import type { CollectionDeleteImpact } from '../types'
 
 type CollectionDeleteDialogProps = {
   /** null이면 창을 닫습니다. */
