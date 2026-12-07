@@ -101,8 +101,11 @@ try {
     await wait(`document.querySelector('${visible} .request-validation-error')?.textContent.includes('기존 작업의 상태')`)
     assert.equal(JSON.parse(await readFile(apiFile, 'utf8')).url, '/saved-without-response')
     assert.equal(await urlValue(), '/saved-without-response')
+    await input(`${visible} .url-input`, '/unsaved-while-checking-status')
     await click(`${visible} .request-save`)
     await wait(`document.querySelector('${visible} .request-validation-error')?.textContent==='저장했습니다.'`)
+    assert.equal(await urlValue(), '/unsaved-while-checking-status')
+    assert.equal(JSON.parse(await readFile(apiFile, 'utf8')).url, '/saved-without-response')
     const { writes, queries, historyCount } = await main.evaluate(`(()=>{
       const {DatabaseSync}=process.mainModule.require('node:sqlite')
       const db=new DatabaseSync(${JSON.stringify(dbFile)},{readOnly:true})

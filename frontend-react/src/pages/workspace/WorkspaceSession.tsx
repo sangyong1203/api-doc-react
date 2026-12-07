@@ -13,7 +13,7 @@ import { Tabs, TabsContent } from '@/components/ui/tabs'
 import { CollectionSidebar } from '@/features/collections/components/CollectionSidebar'
 import { CollectionEditDialog } from '@/features/collections/components/CollectionEditDialog'
 import type { CollectionDeleteTarget, CollectionDialogTarget, CollectionFormValues } from '@/features/collections/types'
-import { importBody, validateRequest, withDefaultBodyView } from '@/features/api-editor/requestSchema'
+import { validateRequest, withDefaultBodyView } from '@/features/api-editor/requestSchema'
 import { RequestEditor } from '@/features/api-editor/components/RequestEditor'
 import { RequestToolbar } from '@/features/api-editor/components/RequestToolbar'
 import { PayloadPicker } from '@/features/payload-presets/components/PayloadPicker'
@@ -35,6 +35,7 @@ import { WorkspaceHeader } from './WorkspaceHeader'
 import { WorkspaceToasts } from './WorkspaceToasts'
 import { useWorkspaceEditorPreferences } from './useWorkspaceEditorPreferences'
 import { useWorkspaceRequestExecution } from './useWorkspaceRequestExecution'
+import { preparePresetRequest, useWorkspaceRequestSave } from './useWorkspaceRequestSave'
 import { createInitialPreset, createTab, restoreEditorTabs } from './workspaceEditorTabs'
 
 export type SessionWorkspace = Workspace & { loaded?: FolderWorkspace; editorPreferences?: EditorPreferences; editorPreferencesWarning?: string }
@@ -88,7 +89,6 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   const [defaultPresets, setDefaultPresets] = useState<Record<string, string | null>>(loaded?.defaultPresets ?? {})
   const [requestError, setRequestError] = useState<{ id: string; message: string; kind?: 'success' } | null>(null)
   const snapshotRef = useRef(loaded?.snapshot)
-  const folderSave = useRef<{ payload: WorkspaceCommit; request: SampleRequest; presetId: string } | null>(null)
   const saveBusy = useRef(false)
   const treeSave = useRef<WorkspaceCommit | null>(null)
   const [treePending, setTreePending] = useState(false)
@@ -100,8 +100,6 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   const checkFilesRef = useRef<(() => Promise<void>) | null>(null)
   const [externalError, setExternalError] = useState<string | null>(null)
   const [applyingFiles, setApplyingFiles] = useState(false)
-  const [pendingSaveId, setPendingSaveId] = useState<string | null>(null)
-  const [saveUnconfirmed, setSaveUnconfirmed] = useState(false)
   const [confirmation, setConfirmation] = useState<{
     title: string
     description: ReactNode
@@ -144,11 +142,33 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   )
 
   const handle = loaded?.connection.handle
+  const { saveFolderRequest, pendingSaveId, saveUnconfirmed, getPendingSaveApiId, collectSharedPresets } = useWorkspaceRequestSave({
+    connection: loaded?.connection,
+    getSnapshot: () => snapshotRef.current,
+    canSave: () => !saveBusy.current && !treeSave.current,
+    setSaveInProgress: inProgress => {
+      saveBusy.current = inProgress
+      setSaving(inProgress)
+    },
+    onSavedSnapshot: snapshot => {
+      snapshotRef.current = snapshot
+      onSnapshot(snapshot)
+    },
+    presetsByApi,
+    defaultPresets,
+    presetDirty,
+    getNewPresetValues: id => newValues.current.get(id),
+    forgetNewPresetValues: id => { newValues.current.delete(id) },
+    updateTab,
+    setPresetsByApi,
+    setRequests,
+    setRequestError,
+  })
   const { runRequest, cancelRequest, isLiveRequestRunning, discardSampleExecution } = useWorkspaceRequestExecution({
     handle,
     variables: activeEnvironment?.variables,
     lookupSecret,
-    canRunLiveRequest: () => !saveBusy.current && !treeSave.current && !folderSave.current,
+    canRunLiveRequest: () => !saveBusy.current && !treeSave.current && !getPendingSaveApiId(),
     updateTab,
     setRequestError,
   })
@@ -163,7 +183,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     let manualRequested = false
     async function checkFiles(manual = false) {
       const base = snapshotRef.current
-      if (!base || saveBusy.current || treeSave.current || folderSave.current) { return }
+      if (!base || saveBusy.current || treeSave.current || getPendingSaveApiId()) { return }
       if (manual) {
         manualRequested = true
         setFileCheckInfo(null)
@@ -172,7 +192,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
       checking = true
       try {
         const result = await snapshot({ requestId: crypto.randomUUID(), payload: { handle: workspaceHandle } })
-        if (!stopped && !saveBusy.current && !treeSave.current && !folderSave.current && snapshotRef.current === base) {
+        if (!stopped && !saveBusy.current && !treeSave.current && !getPendingSaveApiId() && snapshotRef.current === base) {
           if (result.ok && result.data.revision === base.revision) {
             setExternalChange(null)
             setExternalError(null)
@@ -188,7 +208,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
           }
         }
       } catch {
-        if (!stopped && !saveBusy.current && !treeSave.current && !folderSave.current && snapshotRef.current === base) {
+        if (!stopped && !saveBusy.current && !treeSave.current && !getPendingSaveApiId() && snapshotRef.current === base) {
           setExternalChange(current => current?.kind === 'unreadable' ? current : { kind: 'unreadable', key: 'unreadable' })
           setFileCheckInfo(null)
           if (manualRequested) { setDismissedExternalKey(null) }
@@ -203,7 +223,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
       checkFilesRef.current = null
       window.removeEventListener('focus', onWindowFocus)
     }
-  }, [handle, visible])
+  }, [getPendingSaveApiId, handle, visible])
 
   function showWorkspaceSnapshot(snapshot: WorkspaceSnapshot, base: WorkspaceSnapshot): string | null {
     if (!loaded) { return '작업 폴더를 열어 주세요.' }
@@ -246,7 +266,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
 
   async function applyExternalFiles() {
     const desktop = window.apidocDesktop?.workspace, base = snapshotRef.current
-    if (!desktop || !loaded || !base || saveBusy.current || treeSave.current || folderSave.current || isLiveRequestRunning()) { return }
+    if (!desktop || !loaded || !base || saveBusy.current || treeSave.current || getPendingSaveApiId() || isLiveRequestRunning()) { return }
     saveBusy.current = true
     setApplyingFiles(true)
     setExternalError(null)
@@ -264,7 +284,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   async function applyRemoteChanges(preview: RemoteWorkspaceCheck, apiId: string | null): Promise<RemoteWorkspaceCheck> {
     const desktop = window.apidocDesktop?.workspace
     const base = snapshotRef.current
-    if (!desktop || !handle || !base || saveBusy.current || treeSave.current || folderSave.current || isLiveRequestRunning()) {
+    if (!desktop || !handle || !base || saveBusy.current || treeSave.current || getPendingSaveApiId() || isLiveRequestRunning()) {
       throw new Error('현재 작업이 끝난 뒤 변경을 반영해 주세요.')
     }
     if (base.revision !== preview.localRevision) {
@@ -329,7 +349,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   async function persistTree(edit?: (items: TreeCollection[]) => void, apiManagement?: WorkspaceCommit['apiManagement'], apiPut?: PutDocument,
     environmentEdit?: { ids: string[]; changes: WorkspaceCommit['changes'] }): Promise<string | null> {
     const desktop = window.apidocDesktop?.workspace, snapshot = snapshotRef.current
-    if (!loaded || !desktop || !snapshot || saveBusy.current || folderSave.current) { return '먼저 진행 중인 저장 작업을 확인해 주세요.' }
+    if (!loaded || !desktop || !snapshot || saveBusy.current || getPendingSaveApiId()) { return '먼저 진행 중인 저장 작업을 확인해 주세요.' }
     const submitting = Boolean(edit || environmentEdit)
     if (submitting && treeSave.current) { return '먼저 관리 변경의 저장 결과를 확인해 주세요.' }
     if (submitting) {
@@ -595,7 +615,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
       setRequestError({ id, message: 'HTTP 실행이 끝난 뒤 탭을 닫아 주세요.' })
       return
     }
-    if (folderSave.current?.request.id === id) { setRequestError({ id, message: '저장 작업의 상태를 먼저 확인해 주세요.' }); return }
+    if (getPendingSaveApiId() === id) { setRequestError({ id, message: '저장 작업의 상태를 먼저 확인해 주세요.' }); return }
     const target = tabs.find((tab) => tab.request.id === id)
     if (!target) {
       return
@@ -625,7 +645,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   }
 
   function selectPreset(id: string | null, confirmed = false) {
-    if (folderSave.current?.request.id === activeId) { return }
+    if (getPendingSaveApiId() === activeId) { return }
     if (!activeTab || id === activeTab.selectedPresetId) { return }
     const base = requests.find((request) => request.id === activeTab.request.id)
     const preset = (presetsByApi[activeTab.request.id] ?? []).find((item) => item.id === id)
@@ -649,7 +669,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     if (source) { preset.values.multipartFiles = undefined }
     if (loaded && snapshot) {
       try {
-        const staged = sharedPresets(snapshot, activeTab.request.id)
+        const staged = collectSharedPresets(snapshot, activeTab.request.id)
         const origin = staged.presets.find(item => item.id === (source?.id ?? activeTab.selectedPresetId))!
         if (!source) {
           prepared = preparePresetRequest(activeTab.request, origin)
@@ -696,98 +716,9 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     if (defaultPresets[activeTab.request.id] === id) { setDefaultPresets((current) => ({ ...current, [activeTab.request.id]: fallback.id })) }
   }
 
-  async function finishFolderSave(result: CommittedWorkspace) {
-    const pending = folderSave.current, desktop = window.apidocDesktop?.workspace
-    if (!pending || !desktop || !loaded) { return }
-    const response = await desktop.snapshot({ requestId: crypto.randomUUID(), payload: { handle: loaded.connection.handle } })
-    if (!response.ok || response.data.revision !== result.revision) {
-      setRequestError({ id: pending.request.id, message: '파일은 저장됐지만 현재 파일 상태가 달라졌거나 확인되지 않았습니다. 화면의 편집은 유지했습니다. 폴더 파일을 확인해 주세요.' })
-      folderSave.current = null; setPendingSaveId(null); setSaveUnconfirmed(false)
-      return
-    }
-    snapshotRef.current = response.data; onSnapshot(response.data)
-    const submitted = pending.request, selectedId = pending.presetId
-    const persisted = decodeFolderWorkspace(loaded.connection, response.data).presetsByApi[submitted.id]
-    for (const preset of persisted) { newValues.current.delete(preset.id) }
-    // 저장 중 추가한 편집은 request에 남기고, 실제로 보낸 복사본까지만 saved로 갱신합니다.
-    updateTab(submitted.id, tab => ({ ...tab, saved: submitted }))
-    setPresetsByApi(current => ({ ...current, [submitted.id]: persisted.map(preset => preset.id === selectedId ? { ...preset, values: copyPayload(submitted) } : preset) }))
-    setRequests(current => current.map(request => request.id === submitted.id ? applyPayload(submitted, copyPayload(request)) : request))
-    setRequestError({ id: submitted.id, kind: 'success', message: result.history === 'recorded' ? '저장했습니다.' : '파일은 저장했습니다. 개인 저장 이력은 확인하지 못했습니다.' })
-    folderSave.current = null; setPendingSaveId(null); setSaveUnconfirmed(false)
-  }
-
-  function sharedPresets(snapshot: WorkspaceSnapshot, apiId: string) {
-    const original = JSON.parse(snapshot.apis.find(document => document.id === apiId)!.json) as SharedApi
-    return {
-      defaultPresetId: defaultPresets[apiId] ?? original.defaultPresetId,
-      presets: (presetsByApi[apiId] ?? []).map(({ id, name, description }) => ({
-        id, name, description, values: original.presets.find(preset => preset.id === id)?.values ?? newValues.current.get(id)!,
-      })),
-    }
-  }
-
-  function preparePresetRequest(request: SampleRequest, preset: SharedApi['presets'][number]) {
-    if (request.bodyView !== 'json') { return request }
-    if (Object.values(preset.values.body.fields).some(value => typeof value === 'object')) {
-      throw new Error('비밀 참조가 있는 JSON 본문은 필드 보기에서 저장해 주세요.')
-    }
-    const imported = request.body.trim() ? importBody(request.body, request.schema?.body ?? []) : { fields: [], values: {} }
-    return { ...request, schema: { fields: request.schema?.fields ?? {}, body: imported.fields }, bodyValues: imported.values }
-  }
-
-  async function saveFolderRequest() {
-    const desktop = window.apidocDesktop?.workspace, snapshot = snapshotRef.current
-    if (!loaded || !activeTab || !desktop || !snapshot || saveBusy.current || treeSave.current) { return }
-    const pending = folderSave.current
-    if (!pending) {
-      const presetId = activeTab.selectedPresetId
-      if (!presetId) { return }
-      try {
-        const staged = sharedPresets(snapshot, activeTab.request.id)
-        const document = snapshot.apis.find(item => item.id === activeTab.request.id)!
-        const management = presetDirty(activeTab.request.id, snapshot)
-        const onlyPresets = management && JSON.stringify(activeTab.request) === JSON.stringify(activeTab.saved)
-        const submitted = onlyPresets ? activeTab.request : preparePresetRequest(activeTab.request, staged.presets.find(preset => preset.id === presetId)!)
-        // 관리 변경만 저장할 때는 복제한 값과 원본 명세를 직렬화 과정에서 바꾸지 않습니다.
-        const api: SharedApi = onlyPresets ? { ...JSON.parse(document.json) as SharedApi, ...staged } : encodeApiEdit(snapshot, submitted, presetId, staged)
-        folderSave.current = { request: submitted, presetId, payload: { handle: loaded.connection.handle, operationId: crypto.randomUUID(), expectedRevision: snapshot.revision, selectedPresetId: presetId,
-          ...(management ? { presetManagement: true as const } : {}),
-          changes: [{ action: 'put', kind: 'api', id: api.id, expectedHash: document.hash, json: JSON.stringify(api) }] } }
-        setPendingSaveId(submitted.id)
-        updateTab(submitted.id, tab => ({ ...tab, request: submitted }))
-      } catch (error) { setRequestError({ id: activeTab.request.id, message: error instanceof Error ? error.message : '저장할 내용을 확인하세요.' }); return }
-    }
-    saveBusy.current = true; setSaving(true)
-    try {
-      const current = folderSave.current!
-      if (pending) {
-        const response = await desktop.commitStatus({ requestId: crypto.randomUUID(), payload: { handle: current.payload.handle, operationId: current.payload.operationId } })
-        if (response.ok && response.data.status === 'committed') { await finishFolderSave(response.data.result); return }
-        if (response.ok && response.data.status === 'failed') {
-          folderSave.current = null; setPendingSaveId(null); setSaveUnconfirmed(false)
-          setRequestError({ id: current.request.id, message: response.data.error.message }); return
-        }
-        setRequestError({ id: current.request.id, message: '저장 결과를 아직 확정할 수 없습니다. 편집은 유지하며 자동으로 다시 저장하지 않습니다.' })
-      } else {
-        const response = await desktop.commit({ requestId: crypto.randomUUID(), payload: current.payload })
-        if (response.ok) { await finishFolderSave(response.data); return }
-        const unconfirmed = ['IPC_TIMEOUT', 'IPC_UNAVAILABLE', 'WORKSPACE_RECOVERY_REQUIRED'].includes(response.error.code)
-        if (!unconfirmed) { folderSave.current = null; setPendingSaveId(null); setSaveUnconfirmed(false) }
-        setRequestError({ id: current.request.id, message: unconfirmed
-          ? `${response.error.message} 저장 버튼으로 기존 작업의 상태를 확인해 주세요.`
-          : response.error.message })
-      }
-      if (folderSave.current) { setSaveUnconfirmed(true) }
-    } catch {
-      setSaveUnconfirmed(true)
-      setRequestError({ id: activeTab.request.id, message: '저장 응답을 확인하지 못했습니다. 저장 버튼으로 상태를 확인해 주세요. 편집은 유지했습니다.' })
-    } finally { saveBusy.current = false; setSaving(false) }
-  }
-
   function saveRequest() {
-    if (loaded) { void saveFolderRequest(); return }
     if (!activeTab) { return }
+    if (loaded) { void saveFolderRequest(activeTab); return }
     const error = validateRequest(activeTab.request)
     if (error) { setRequestError({ id: activeTab.request.id, message: error }); return }
     const entry: ApiSaveHistory = {
@@ -808,7 +739,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   }
 
   async function openHistory() {
-    if (!activeTab || saveBusy.current || folderSave.current || treeSave.current) { return }
+    if (!activeTab || saveBusy.current || getPendingSaveApiId() || treeSave.current) { return }
     setHistoryOpen(true)
     setStoredHistory([])
     setHistoryError(null)
