@@ -148,11 +148,18 @@ export function ResponseViewer({ execution, requestSnapshot, live, workspaceHand
                     <h3 className="exchange-data-title border-b border-border pb-2 text-xs font-medium text-muted-foreground">Path params</h3>
                     <pre className="response-code"><code>{formatFields(requestSnapshot.pathParams)}</code></pre>
                   </section>}
-                  {requestSnapshot.queryParams.length > 0 && <section className="exchange-data-section rounded-lg border border-border p-3" aria-label="실행 당시 Query params">
-                    <h3 className="exchange-data-title border-b border-border pb-2 text-xs font-medium text-muted-foreground">Query params</h3>
-                    <pre className="response-code"><code>{formatFields(requestSnapshot.queryParams)}</code></pre>
-                    {requestSnapshot.queryString && <><h4 className="query-string-title text-xs text-muted-foreground">Query string</h4>
-                    <pre className="response-code whitespace-pre-wrap break-all"><code>{`?${requestSnapshot.queryString}`}</code></pre></>}
+                  {requestSnapshot.queryParams.length > 0 && <section className="exchange-data-section rounded-lg border border-border p-3" aria-label="실행 당시 Query">
+                    <h3 className="exchange-data-title border-b border-border pb-2 text-xs font-medium text-muted-foreground">Query</h3>
+                    <div className="query-params-section pt-2">
+                      <h4 className="query-params-title text-xs font-medium text-muted-foreground">Query Params</h4>
+                      <pre className="response-code whitespace-pre-wrap break-words"><code>{formatFields(requestSnapshot.queryParams)}</code></pre>
+                    </div>
+                    {requestSnapshot.queryString && (
+                      <div className="query-string-section border-t border-border pt-2">
+                        <h4 className="query-string-title text-xs font-medium text-muted-foreground">Query String</h4>
+                        <pre className="response-code whitespace-pre-wrap break-all"><code>{`?${requestSnapshot.queryString}`}</code></pre>
+                      </div>
+                    )}
                   </section>}
                   {hasBodyPayload(requestSnapshot.body) && <section className="exchange-data-section rounded-lg border border-border p-3" aria-label="실행 당시 Request Body">
                     <h3 className="exchange-data-title border-b border-border pb-2 text-xs font-medium text-muted-foreground">Request Body{requestSnapshot.bodyFormat === 'multipart' ? ' · Multipart Form' : ''}</h3>
