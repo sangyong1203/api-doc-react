@@ -3,7 +3,6 @@ import { FolderOpen } from 'lucide-react'
 import { ApiDocumentationDialog } from '@/features/documentation/components/ApiDocumentationDialog'
 import { ApiDocumentationEditor } from '@/features/documentation/components/ApiDocumentationEditor'
 import { ApiSaveHistoryDialog } from '@/features/history/components/ApiSaveHistoryDialog'
-import { copyHistoryRequest, restoreHistoryRequest, type ApiSaveHistory } from '@/features/history/types'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { Separator } from '@/components/ui/separator'
@@ -23,8 +22,8 @@ import { GitLocalReviewDialog } from '@/features/workspace/components/GitLocalRe
 import type { Environment, EnvironmentSecretEdit } from '@/features/environments/types'
 import { SAMPLE_COLLECTIONS, SAMPLE_FOLDERS, SAMPLE_REQUESTS } from '@/features/workspace/fixtures/sampleWorkspace'
 import type { SampleRequest, Workspace, WorkspaceTab } from '@/features/workspace/types'
-import { decodeFolderWorkspace, decodeHistoryRequest, encodeApiEdit } from '@/features/workspace/storageModel'
-import { managedApi, type CommittedWorkspace, type EditorPreferences, type PutDocument, type SaveHistorySummary, type SharedApi, type WorkspaceCommit, type WorkspaceSnapshot } from '@/types/desktopData'
+import { decodeFolderWorkspace, encodeApiEdit } from '@/features/workspace/storageModel'
+import { managedApi, type CommittedWorkspace, type EditorPreferences, type PutDocument, type SharedApi, type WorkspaceCommit, type WorkspaceSnapshot } from '@/types/desktopData'
 import type { FolderWorkspace } from '@/features/workspace/storageModel'
 import type { CreateWorkspaceResult } from '@/features/workspace/types'
 import { useAppCloseProtection } from '@/hooks/useAppCloseProtection'
@@ -39,6 +38,7 @@ import { useWorkspaceEditorPreferences } from './useWorkspaceEditorPreferences'
 import { useWorkspaceFileChanges } from './useWorkspaceFileChanges'
 import { useWorkspaceRequestExecution } from './useWorkspaceRequestExecution'
 import { preparePresetRequest, useWorkspaceRequestSave } from './useWorkspaceRequestSave'
+import { useWorkspaceSaveHistory } from './useWorkspaceSaveHistory'
 import { createInitialPreset, createTab, restoreEditorTabs } from './workspaceEditorTabs'
 
 export type SessionWorkspace = Workspace & { loaded?: FolderWorkspace; editorPreferences?: EditorPreferences; editorPreferencesWarning?: string }
@@ -78,11 +78,6 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   const [gitLocalReviewOpen, setGitLocalReviewOpen] = useState(false)
   const [gitAuthOpen, setGitAuthOpen] = useState(false)
   const gitLocalReviewTrigger = useRef<HTMLButtonElement>(null)
-  const [historyOpen, setHistoryOpen] = useState(false)
-  const [historyByApi, setHistoryByApi] = useState<Record<string, ApiSaveHistory[]>>({})
-  const [storedHistory, setStoredHistory] = useState<SaveHistorySummary[]>([])
-  const [historyBusy, setHistoryBusy] = useState(false)
-  const [historyError, setHistoryError] = useState<string | null>(null)
   const [collections, setCollections] = useState(loaded?.collections ?? (showSampleData ? SAMPLE_COLLECTIONS : []))
   const [folders, setFolders] = useState(loaded?.folders ?? (showSampleData ? SAMPLE_FOLDERS : []))
   const [requests, setRequests] = useState(initialRequests)
@@ -142,6 +137,19 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     setRequestError,
   })
   const canUseWorkspaceFiles = useCallback(() => !saveBusy.current && !treeSave.current && !getPendingSaveApiId(), [getPendingSaveApiId])
+  const {
+    historyOpen, historyEntries, historyBusy, historyError, openHistory, closeHistory,
+    restoreHistoryEntry, recordSampleHistory, removeSampleHistory,
+  } = useWorkspaceSaveHistory({
+    connection: loaded?.connection,
+    activeTab,
+    canOpenHistory: canUseWorkspaceFiles,
+    getSnapshot,
+    getTab: apiId => latestTabs.current.find(tab => tab.request.id === apiId),
+    updateTab,
+    requestConfirmation,
+    clearRequestNotice: () => setRequestError(null),
+  })
   const { runRequest, cancelRequest, isLiveRequestRunning, discardSampleExecution } = useWorkspaceRequestExecution({
     handle,
     variables: activeEnvironment?.variables,
@@ -453,7 +461,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     deleteRequestIds.forEach(discardSampleExecution)
     setRequests((current) => current.filter((request) => !deleteRequestIds.has(request.id)))
     setPresetsByApi((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !deleteRequestIds.has(id))))
-    setHistoryByApi((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !deleteRequestIds.has(id))))
+    removeSampleHistory(deleteRequestIds)
     const remaining = tabs.filter((tab) => !deleteRequestIds.has(tab.request.id))
     setTabs(remaining)
     if (activeId && deleteRequestIds.has(activeId)) { setActiveId(remaining[0]?.request.id ?? null) }
@@ -575,12 +583,8 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     if (loaded) { void saveFolderRequest(activeTab); return }
     const error = validateRequest(activeTab.request)
     if (error) { setRequestError({ id: activeTab.request.id, message: error }); return }
-    const entry: ApiSaveHistory = {
-      id: crypto.randomUUID(), savedAt: new Date().toISOString(),
-      presetName: presetsByApi[activeTab.request.id]?.find((preset) => preset.id === activeTab.selectedPresetId)?.name ?? '기본 입력',
-      request: copyHistoryRequest(activeTab.request),
-    }
-    setHistoryByApi((current) => ({ ...current, [activeTab.request.id]: [entry, ...(current[activeTab.request.id] ?? [])] }))
+    const presetName = presetsByApi[activeTab.request.id]?.find(preset => preset.id === activeTab.selectedPresetId)?.name
+    recordSampleHistory(activeTab.request, presetName ?? '기본 입력')
     setRequestError(null)
     updateTab(activeTab.request.id, (tab) => ({ ...tab, saved: tab.request }))
     if (activeTab.selectedPresetId) {
@@ -590,66 +594,6 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     }
     setRequests((current) => current.map((request) => request.id === activeTab.request.id
       ? (activeTab.selectedPresetId ? applyPayload(activeTab.request, copyPayload(request)) : activeTab.request) : request))
-  }
-
-  async function openHistory() {
-    if (!activeTab || saveBusy.current || getPendingSaveApiId() || treeSave.current) { return }
-    setHistoryOpen(true)
-    setStoredHistory([])
-    setHistoryError(null)
-    if (!loaded) { return }
-    const personal = window.apidocDesktop?.personal
-    if (!personal) { setHistoryError('개인 저장 이력에 연결할 수 없습니다.'); return }
-    setHistoryBusy(true)
-    try {
-      const result = await personal.history({ requestId: crypto.randomUUID(),
-        payload: { handle: loaded.connection.handle, apiId: activeTab.request.id, beforeId: null, limit: 100 } })
-      if (result.ok) { setStoredHistory(result.data.items) }
-      else { setHistoryError(result.error.message) }
-    } catch { setHistoryError('저장 이력을 불러올 수 없습니다.') }
-    finally { setHistoryBusy(false) }
-  }
-
-  async function restoreHistoryEntry(id: string) {
-    if (!activeTab || historyBusy) { return }
-    const apiId = activeTab.request.id
-    if (!loaded) {
-      const entry = historyByApi[apiId]?.find(item => item.id === id)
-      if (entry) { restoreHistory(entry.request) }
-      return
-    }
-    const personal = window.apidocDesktop?.personal
-    const base = snapshotRef.current
-    const presetId = activeTab.selectedPresetId
-    if (!personal || !base || !presetId) { setHistoryError('복원할 API와 입력 세트를 확인해 주세요.'); return }
-    setHistoryBusy(true)
-    setHistoryError(null)
-    try {
-      const result = await personal.historyEntry({ requestId: crypto.randomUUID(),
-        payload: { handle: loaded.connection.handle, apiId, historyId: id } })
-      if (!result.ok) { setHistoryError(result.error.message); return }
-      if (snapshotRef.current !== base || latestTabs.current.find(tab => tab.request.id === apiId)?.selectedPresetId !== presetId) {
-        setHistoryError('편집 기준이 바뀌었습니다. 저장 이력을 다시 열어 주세요.')
-        return
-      }
-      restoreHistory(decodeHistoryRequest(loaded.connection, base, apiId, presetId, result.data.json))
-    } catch { setHistoryError('선택한 저장 이력을 복원할 수 없습니다.') }
-    finally { setHistoryBusy(false) }
-  }
-
-  function restoreHistory(request: SampleRequest, confirmed = false) {
-    const current = latestTabs.current.find(tab => tab.request.id === request.id)
-    if (!current) { return }
-    if (!confirmed && JSON.stringify(current.request) !== JSON.stringify(current.saved)) {
-      setHistoryOpen(false)
-      requestConfirmation({ title: '저장 이력 되돌리기', description: '현재 폼의 미저장 변경을 버리고 선택한 저장 이력을 적용하시겠습니까?',
-        actionLabel: '변경 버리고 되돌리기', onConfirm: () => restoreHistory(request, true) })
-      return
-    }
-    // 저장 원본·다른 세트·실행 결과는 수정하지 않고 현재 폼만 갱신합니다.
-    updateTab(request.id, (tab) => ({ ...tab, request: restoreHistoryRequest(tab.request, request) }))
-    setRequestError(null)
-    setHistoryOpen(false)
   }
 
   const fileActionsBusy = busy || saving || applyingFiles || treePending || Boolean(pendingSaveId)
@@ -743,11 +687,8 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
               {documentOpen && <ApiDocumentationDialog request={activeTab.request}
                 onClose={() => setDocumentOpen(false)} /> }
               {historyOpen && <ApiSaveHistoryDialog apiName={activeTab.request.name}
-                entries={loaded ? storedHistory.filter(entry => entry.apiId === activeTab.request.id).map(entry => ({
-                  ...entry, request: { method: entry.method as SampleRequest['method'], url: entry.url },
-                })) : historyByApi[activeTab.request.id] ?? []}
-                stored={Boolean(loaded)} busy={historyBusy} error={historyError}
-                onRestore={(id) => { void restoreHistoryEntry(id) }} onClose={() => setHistoryOpen(false)} />}
+                entries={historyEntries} stored={Boolean(loaded)} busy={historyBusy} error={historyError}
+                onRestore={(id) => { void restoreHistoryEntry(id) }} onClose={closeHistory} />}
             </TabsContent>
           ) : (
             <Empty className="workspace-empty">
