@@ -88,7 +88,7 @@ node electron/smoke.mjs
 
 다른 경로에 패키징한 앱을 검증할 때는 `APIDOC_TEST_EXECUTABLE`에 해당 실행 파일의 절대 경로를 지정합니다. 포트를 바꿨다면 `APIDOC_RENDERER_PORT`·`APIDOC_MAIN_PORT`도 실제 디버거 포트에 맞춥니다. 중복 실행 검증은 최소화한 기존 창이 복원되는지까지 확인합니다.
 
-IPC의 고정 메서드·공통 오류·작업 공간 핸들·파일/DB 접근 경계는 [IPC 계약](../doc/ipc-contract.md)을 따릅니다. `src/types/desktopData.ts`의 데이터 API는 후속 구현용 명세이며 현재 화면에 노출하지 않습니다. 실제 `DesktopBridge`는 종료 확인과 버전 조회만 제공합니다. `npm.cmd run desktop:test`로 배포/개발 URL, 다른 창·iframe·분리된 프레임, 잘못된 종료 상태의 거부를 검사합니다.
+IPC의 고정 메서드·공통 오류·작업 공간 핸들·파일/DB 접근 경계는 [IPC 계약](../doc/ipc-contract.md)을 따릅니다. Electron Preload는 `window.apidocDesktop`을 통해 작업 공간 파일·Git 작업, 개인 저장 이력·편집기 설정 조회, HTTP 실행·취소·응답 저장, API 문서 저장, 종료 확인과 버전 정보를 제공합니다. `src/types/desktop.ts`는 Renderer에 노출되는 `DesktopBridge`를 정의하고, `src/types/desktopData.ts`는 Electron과 Renderer가 공유하는 요청·응답 및 데이터 계약을 정의합니다. `npm.cmd run desktop:test`로 배포/개발 URL, 다른 창·iframe·분리된 프레임, 잘못된 종료 상태의 거부를 검사합니다.
 
 ### 내장 SQLite 호환성 검증
 
@@ -173,16 +173,17 @@ npx shadcn@latest apply b1sAmVzcG --only theme,font --yes
 
 ## 폴더 구조
 
-기능 중심 구조를 사용합니다. 아래 트리는 역할과 배치 기준이며, 파일과 폴더는 해당 작업이 필요할 때 생성합니다.
+페이지는 화면과 세션 상태를 조립하고, 기능별 UI와 동작은 `features/`에 둡니다. 아래 트리는 현재 구조의 주요 위치를 보여 줍니다.
 
 ```text
 frontend-react/
 ├── README.md
 ├── electron/                       # 앱 수명 주기·제한된 연결·실행 검증
 │   ├── main.cts                    # 창·종료·메뉴·내장 UI 프로토콜
-│   ├── preload.cts                 # 종료 상태 확인용 contextBridge
+│   ├── preload.cts                 # Renderer에 허용된 IPC 메서드를 노출하는 contextBridge
 │   ├── dev.mjs                     # Vite와 개발 앱 실행·정리
-│   └── smoke.mjs                   # 패키징 앱 통합 검증
+│   ├── smoke.mjs                   # 데스크톱 앱 통합 검증
+│   └── workspace-smoke.mjs         # CDP 기반 워크스페이스 화면 회귀 검증
 ├── forge.config.cjs                # Windows 실행 폴더 패키징
 ├── tsconfig.electron.json          # Main·Preload 타입 검사·컴파일
 ├── public/                         # 경로 그대로 제공할 정적 파일
@@ -190,34 +191,38 @@ frontend-react/
     ├── main.tsx                    # React 마운트와 전역 스타일 진입점
     ├── app/
     │   ├── App.tsx                 # 앱 전체 조합
-    │   ├── router.tsx              # 라우터 도입 시 경로와 화면 연결
-    │   └── providers.tsx           # 앱 공통 Provider 구성
+    │   └── router.tsx              # 경로와 페이지 연결
     ├── pages/
     │   └── workspace/
-    │       └── WorkspacePage.tsx   # 트리·탭·편집·결과 영역 조합
+    │       ├── WorkspacePage.tsx   # 작업 공간 생성·열기·전환
+    │       ├── WorkspaceSession.tsx # 세션 상태와 트리·탭·편집 화면 조합
+    │       ├── components/         # 세션 전용 헤더·토스트·확인창
+    │       └── hooks/              # 세션 전용 관리·편집 동작
     ├── features/
     │   ├── workspace/              # 작업 폴더·열린 탭·저장 및 외부 변경
+    │   │   ├── components/         # 작업 공간 선택·탭·파일 변경 UI
+    │   │   ├── fixtures/           # 내장 샘플 작업 공간
+    │   │   ├── persistence/        # 파일 저장·외부 변경·Git 반영
+    │   │   ├── tabs/               # 열린 탭 관리·복원·편집기 설정 저장
+    │   │   └── storageModel.ts     # 공유 파일과 화면 모델 변환
     │   ├── collections/            # 컬렉션·폴더·API 목록 관리
     │   ├── api-editor/             # URL·params·headers·body 편집
     │   ├── request-runner/         # 실행·취소·응답 결과 표시
     │   ├── environments/           # 환경·변수·대상 API 인증 설정
     │   ├── payload-presets/        # API별 입력 세트 관리
     │   ├── documentation/          # 명세·예시·문서 미리보기
-    │   ├── history/                # API 저장 이력
-    │   ├── mock-data/              # 데이터 생성·미리보기·대량 등록·초기화
-    │   └── settings/               # 개인 UI 설정
+    │   └── history/                # API 저장 이력 조회·복원
     ├── components/
-    │   ├── ui/                     # shadcn/ui 기본 컴포넌트
-    │   └── layout/                 # 여러 화면에서 재사용하는 레이아웃
+    │   └── ui/                     # shadcn/ui 기본 컴포넌트
     ├── lib/
-    │   ├── storage/                # 개인 저장 관련 IPC 호출과 결과 처리
+    │   ├── xlsx/                   # Excel 처리 모듈과 의존 코드
     │   └── utils.ts                # shadcn/ui 클래스 조합 등 공통 기반
-    ├── hooks/                      # 여러 기능에서 재사용하는 React 로직
-    ├── stores/                     # 여러 기능에서 공유하는 상태
-    ├── types/                      # 기능 사이에서 공유하는 도메인 타입
+    ├── hooks/                      # 앱 종료 보호 등 공통 React 훅
+    ├── types/                      # desktop.ts 브리지와 desktopData.ts IPC 계약
     ├── utils/                      # 특정 기능에 속하지 않는 순수 함수
     └── styles/
-        └── globals.css            # 전역 스타일·디자인 토큰·테마
+        ├── globals.css             # 전역 스타일·디자인 토큰·테마
+        └── workspace.css           # 워크스페이스 화면 스타일
 ```
 
 ### 기능 폴더 내부
