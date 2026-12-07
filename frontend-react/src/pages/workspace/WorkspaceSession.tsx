@@ -1,6 +1,5 @@
-import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { FolderOpen } from 'lucide-react'
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { ApiDocumentationDialog } from '@/features/documentation/components/ApiDocumentationDialog'
 import { ApiDocumentationEditor } from '@/features/documentation/components/ApiDocumentationEditor'
 import { ApiSaveHistoryDialog } from '@/features/history/components/ApiSaveHistoryDialog'
@@ -31,8 +30,10 @@ import type { FolderWorkspace } from '@/features/workspace/storageModel'
 import type { CreateWorkspaceResult } from '@/features/workspace/types'
 import { useAppCloseProtection } from '@/hooks/useAppCloseProtection'
 import { ExternalFileChangeDialog } from './ExternalFileChangeDialog'
+import { WorkspaceConfirmationDialog } from './WorkspaceConfirmationDialog'
 import { WorkspaceHeader } from './WorkspaceHeader'
 import { WorkspaceToasts } from './WorkspaceToasts'
+import { useWorkspaceConfirmation } from './useWorkspaceConfirmation'
 import { useWorkspaceEditorPreferences } from './useWorkspaceEditorPreferences'
 import { useWorkspaceFileChanges } from './useWorkspaceFileChanges'
 import { useWorkspaceRequestExecution } from './useWorkspaceRequestExecution'
@@ -95,13 +96,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   const [treePending, setTreePending] = useState(false)
   const [treeError, setTreeError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const [confirmation, setConfirmation] = useState<{
-    title: string
-    description: ReactNode
-    actionLabel: string
-    onConfirm: () => void
-  } | null>(null)
-  const tabCloseFocus = useRef<HTMLButtonElement | null>(null)
+  const { confirmation, requestConfirmation, dismissConfirmation, restoreConfirmationFocus } = useWorkspaceConfirmation()
   const [editTarget, setEditTarget] = useState<CollectionDialogTarget | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<CollectionDeleteTarget | null>(null)
   const [tabs, setTabs] = useState(() => restoreEditorTabs(initialRequests, loaded, workspace.editorPreferences))
@@ -506,10 +501,9 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     const snapshot = snapshotRef.current
     const dirty = isDirty(target, snapshot)
     if (!confirmed && (dirty || target.execution.status === 'running')) {
-      tabCloseFocus.current = trigger ?? null
-      setConfirmation({ title: `${target.request.name} 탭 닫기`,
+      requestConfirmation({ title: `${target.request.name} 탭 닫기`,
         description: <>{dirty && <><span className="tab-close-unsaved-warning text-warning">미저장</span>{' 변경이 사라집니다. '}</>}{target.execution.status === 'running' && '실행 중인 요청을 중단합니다. '}탭을 닫으시겠습니까?</>,
-        actionLabel: '탭 닫기', onConfirm: () => closeTab(id, undefined, true) })
+        actionLabel: '탭 닫기', onConfirm: () => closeTab(id, undefined, true) }, trigger)
       return
     }
     if (loaded && snapshot && presetDirty(id, snapshot)) {
@@ -534,7 +528,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     const preset = (presetsByApi[activeTab.request.id] ?? []).find((item) => item.id === id)
     if (!base || (id && !preset)) { return }
     if (!confirmed && JSON.stringify(copyPayload(activeTab.request)) !== JSON.stringify(copyPayload(activeTab.saved))) {
-      setConfirmation({ title: '입력 세트 전환', description: '현재 입력값의 미저장 변경을 버리고 세트를 전환하시겠습니까?',
+      requestConfirmation({ title: '입력 세트 전환', description: '현재 입력값의 미저장 변경을 버리고 세트를 전환하시겠습니까?',
         actionLabel: '변경 버리고 전환', onConfirm: () => selectPreset(id, true) })
       return
     }
@@ -569,7 +563,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
       request: source ? withDefaultBodyView(applyPayload(tab.request, preset.values)) : prepared,
       saved: withDefaultBodyView(applyPayload(tab.saved, preset.values)) }))
     if (source && JSON.stringify(copyPayload(activeTab.request)) !== JSON.stringify(copyPayload(activeTab.saved))) {
-      setConfirmation({ title: '복제한 입력 세트로 전환', description: '현재 입력의 미저장 변경을 버리고 복제한 세트로 전환하시겠습니까?',
+      requestConfirmation({ title: '복제한 입력 세트로 전환', description: '현재 입력의 미저장 변경을 버리고 복제한 세트로 전환하시겠습니까?',
         actionLabel: '전환', onConfirm: switchToNew })
     } else { switchToNew() }
     return null
@@ -585,7 +579,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     const dirty = activeTab.selectedPresetId === id && JSON.stringify(copyPayload(activeTab.request)) !== JSON.stringify(copyPayload(activeTab.saved))
     if (!target) { return }
     if (!confirmed) {
-      setConfirmation({ title: '입력 세트 삭제',
+      requestConfirmation({ title: '입력 세트 삭제',
         description: `'${target.name}' 입력 세트를 삭제하시겠습니까?${dirty ? ' 현재 입력의 미저장 변경도 사라집니다.' : ''}`,
         actionLabel: '삭제', onConfirm: () => deletePreset(id, true) })
       return
@@ -671,7 +665,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     if (!current) { return }
     if (!confirmed && JSON.stringify(current.request) !== JSON.stringify(current.saved)) {
       setHistoryOpen(false)
-      setConfirmation({ title: '저장 이력 되돌리기', description: '현재 폼의 미저장 변경을 버리고 선택한 저장 이력을 적용하시겠습니까?',
+      requestConfirmation({ title: '저장 이력 되돌리기', description: '현재 폼의 미저장 변경을 버리고 선택한 저장 이력을 적용하시겠습니까?',
         actionLabel: '변경 버리고 되돌리기', onConfirm: () => restoreHistory(request, true) })
       return
     }
@@ -797,24 +791,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
         onApply={() => { void applyExternalFiles() }}
         onDismiss={dismissExternalChange}
       />
-      <AlertDialog open={Boolean(confirmation)} onOpenChange={(open) => { if (!open) { setConfirmation(null) } }}>
-        <AlertDialogContent className="workspace-confirmation-dialog" onCloseAutoFocus={(event) => {
-          const trigger = tabCloseFocus.current
-          tabCloseFocus.current = null
-          // 취소해서 탭이 남아 있을 때만 이전 닫기 버튼으로 포커스를 돌립니다.
-          if (trigger?.isConnected) {
-            event.preventDefault()
-            trigger.focus()
-          }
-        }}>
-          <AlertDialogTitle>{confirmation?.title}</AlertDialogTitle>
-          <AlertDialogDescription>{confirmation?.description}</AlertDialogDescription>
-          <div className="confirmation-actions flex justify-end gap-2">
-            <AlertDialogCancel asChild><Button variant="outline">취소</Button></AlertDialogCancel>
-            <AlertDialogAction asChild><Button variant="destructive" onClick={() => confirmation?.onConfirm()}>{confirmation?.actionLabel}</Button></AlertDialogAction>
-          </div>
-        </AlertDialogContent>
-      </AlertDialog>
+      <WorkspaceConfirmationDialog confirmation={confirmation} onDismiss={dismissConfirmation} onCloseAutoFocus={restoreConfirmationFocus} />
       {editTarget && <CollectionEditDialog target={editTarget} collections={collections} folders={folders} onClose={() => setEditTarget(null)} onSubmit={submitEntity} />}
       {(treeError || treePending) && <div className="collection-save-status fixed bottom-4 left-4 z-40 max-w-sm rounded-md border bg-popover p-3 text-sm shadow" role="status">
         {treeError && <p>{treeError}</p>}
