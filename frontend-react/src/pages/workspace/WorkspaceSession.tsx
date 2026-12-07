@@ -30,14 +30,14 @@ import { ExternalFileChangeDialog } from '@/features/workspace/components/Extern
 import { WorkspaceConfirmationDialog } from './components/WorkspaceConfirmationDialog'
 import { WorkspaceHeader } from './components/WorkspaceHeader'
 import { WorkspaceToasts } from './components/WorkspaceToasts'
-import { useWorkspaceConfirmation } from './useWorkspaceConfirmation'
-import { useWorkspaceCollectionManagement } from './useWorkspaceCollectionManagement'
-import { useWorkspaceDelete } from './useWorkspaceDelete'
+import { useWorkspaceConfirmation } from './hooks/useWorkspaceConfirmation'
+import { useWorkspaceCollectionManagement } from './hooks/useWorkspaceCollectionManagement'
+import { useWorkspaceDelete } from './hooks/useWorkspaceDelete'
 import { useWorkspaceEditorPreferences } from '@/features/workspace/tabs/useWorkspaceEditorPreferences'
-import { useWorkspaceEnvironments } from './useWorkspaceEnvironments'
+import { useWorkspaceEnvironments } from './hooks/useWorkspaceEnvironments'
 import { useWorkspaceFileChanges } from '@/features/workspace/persistence/useWorkspaceFileChanges'
 import { useWorkspaceRequestExecution } from '@/features/request-runner/hooks/useWorkspaceRequestExecution'
-import { useWorkspacePayloadPresets } from './useWorkspacePayloadPresets'
+import { useWorkspacePayloadPresets } from './hooks/useWorkspacePayloadPresets'
 import { useWorkspaceRequestSave } from '@/features/workspace/persistence/useWorkspaceRequestSave'
 import { useWorkspaceSaveHistory } from '@/features/history/hooks/useWorkspaceSaveHistory'
 import { useWorkspaceTreePersistence } from '@/features/workspace/persistence/useWorkspaceTreePersistence'
@@ -71,6 +71,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   const [folders, setFolders] = useState(loaded?.folders ?? (showSampleData ? SAMPLE_FOLDERS : []))
   const [requests, setRequests] = useState(initialRequests)
   const [requestError, setRequestError] = useState<{ id: string; message: string; kind?: 'success' } | null>(null)
+  // 다음 파일 작업은 부모가 다시 렌더링하기 전에도 확정된 최신 리비전을 읽어야 합니다.
   const snapshotRef = useRef(loaded?.snapshot)
   const saveBusy = useRef(false)
   const [saving, setSaving] = useState(false)
@@ -119,6 +120,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   const { activeEnvironment, setActiveEnvironment, hasSecret, lookupSecret, retainEnvironmentSecrets, saveEnvironments } =
     useWorkspaceEnvironments({ getSnapshot, persistTree, hasEnvironmentSave, treePending })
 
+  // API 저장의 자체 미확정 작업은 결과를 재조회할 수 있도록 여기서 막지 않습니다.
   function canSaveRequest() {
     return !saveBusy.current && !hasTreeSave()
   }
@@ -170,6 +172,11 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     setTreeError,
   })
 
+  /**
+   * 외부 파일 변경이나 Git 반영이 검증된 뒤 세션의 목록과 탭을 함께 갱신합니다.
+   * base는 반영 전 스냅샷이며, 미저장 입력 세트를 판별할 때 사용합니다.
+   * updated는 파일 변경 훅이 충돌을 검사하고 조정한 열린 탭 목록입니다.
+   */
   function acceptWorkspaceSnapshot(snapshot: WorkspaceSnapshot, next: FolderWorkspace, base: WorkspaceSnapshot, updated: WorkspaceTab[]) {
     const remaining = new Set(updated.map(tab => tab.request.id))
     snapshotRef.current = snapshot
@@ -184,17 +191,22 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     setRequestError(null)
   }
 
+  /** 작업 시작 즉시 공유 잠금을 갱신하고, 화면에도 저장 상태를 표시합니다. */
   function setSaveInProgress(inProgress: boolean) {
     saveBusy.current = inProgress
     setSaving(inProgress)
   }
 
+  /** 확정된 리비전을 게시합니다. 공유 환경 목록도 바뀌었으면 다시 읽은 작업 공간을 함께 전달합니다. */
   function onSavedSnapshot(snapshot: WorkspaceSnapshot, refreshed?: FolderWorkspace) {
     snapshotRef.current = snapshot
     onSnapshot(snapshot, refreshed)
   }
 
-
+  /**
+   * 삭제가 확정된 샘플 항목을 세션 메모리에서 정리합니다.
+   * deleteRequestIds는 선택한 항목 아래에서 함께 제거할 API ID 전체입니다.
+   */
   function removeSampleEntries(target: CollectionDeleteTarget, deleteRequestIds: ReadonlySet<string>) {
     // 포함 API의 실행을 먼저 해제하여 삭제 이후 결과가 다시 생성되지 않게 합니다.
     deleteRequestIds.forEach(discardSampleExecution)
@@ -226,11 +238,13 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
       setPresetsByApi((current) => ({ ...current, [activeTab.request.id]: (current[activeTab.request.id] ?? []).map((preset) =>
         preset.id === selectedId ? { ...preset, values: copyPayload(activeTab.request) } : preset) }))
     }
+    // 선택한 세트의 입력값은 세트에만 저장하고, API 목록에는 기존 기본 입력을 유지합니다.
     setRequests((current) => current.map((request) => request.id === activeTab.request.id
       ? (activeTab.selectedPresetId ? applyPayload(activeTab.request, copyPayload(request)) : activeTab.request) : request))
   }
 
   const fileActionsBusy = busy || saving || applyingFiles || treePending || Boolean(pendingSaveId)
+  // 외부 변경이 감지돼도 이미 열린 대화상자의 조작을 가로채지 않습니다.
   const externalChangeOpen = Boolean(visible && hasUndismissedChange
     && !busy && !editTarget && !deleteTarget && !confirmation && !documentOpen && !historyOpen && !remoteChangesOpen && !gitLocalReviewOpen && !gitAuthOpen)
 

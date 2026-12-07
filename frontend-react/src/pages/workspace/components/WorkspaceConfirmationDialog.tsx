@@ -1,6 +1,6 @@
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import type { WorkspaceConfirmation } from '../useWorkspaceConfirmation'
+import type { WorkspaceConfirmation } from '../hooks/useWorkspaceConfirmation'
 
 type WorkspaceConfirmationDialogProps = {
   confirmation: WorkspaceConfirmation | null
