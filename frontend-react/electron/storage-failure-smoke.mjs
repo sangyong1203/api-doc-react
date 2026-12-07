@@ -29,7 +29,7 @@ const urlValue = () => renderer.evaluate(`document.querySelector(${urlSelector})
 async function wait(expression) {
   for (let attempt = 0; attempt < 150; attempt++) { if (await renderer.evaluate(expression)) { return }
     await delay(100) }
-  const message = await renderer.evaluate(`document.querySelector(${JSON.stringify(`${visible} .request-validation-error, ${visible} .response-error`)})?.textContent ?? ''`)
+  const message = await renderer.evaluate(`document.querySelector(${JSON.stringify(`${visible} .workspace-request-toast .workspace-toast-text, ${visible} .response-error`)})?.textContent ?? ''`)
   throw new Error(`UI condition timeout: ${expression}; message: ${message}`)
 }
 async function click(selector) {
@@ -98,12 +98,12 @@ try {
     await openFolder(root)
     await input(`${visible} .url-input`, '/saved-without-response')
     await click(`${visible} .request-save`)
-    await wait(`document.querySelector('${visible} .request-validation-error')?.textContent.includes('기존 작업의 상태')`)
+    await wait(`document.querySelector('${visible} .workspace-toasts .workspace-request-toast [role="alert"]')?.textContent.includes('기존 작업의 상태')`)
     assert.equal(JSON.parse(await readFile(apiFile, 'utf8')).url, '/saved-without-response')
     assert.equal(await urlValue(), '/saved-without-response')
     await input(`${visible} .url-input`, '/unsaved-while-checking-status')
     await click(`${visible} .request-save`)
-    await wait(`document.querySelector('${visible} .request-validation-error')?.textContent==='저장했습니다.'`)
+    await wait(`document.querySelector('${visible} .workspace-request-toast .workspace-toast-text')?.textContent==='저장했습니다.'`)
     assert.equal(await urlValue(), '/unsaved-while-checking-status')
     assert.equal(JSON.parse(await readFile(apiFile, 'utf8')).url, '/saved-without-response')
     const { writes, queries, historyCount } = await main.evaluate(`(()=>{

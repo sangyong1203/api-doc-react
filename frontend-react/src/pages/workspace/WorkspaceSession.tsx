@@ -678,7 +678,13 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
         } : undefined}
         gitAuth={visible && handle ? { handle, open: gitAuthOpen, onOpenChange: setGitAuthOpen } : undefined}
       />
-      {visible && <WorkspaceToasts folderError={folderError} editorPreferencesError={editorPreferencesError} fileCheckInfo={fileCheckInfo} />}
+      {visible && <WorkspaceToasts
+        folderError={folderError}
+        editorPreferencesError={editorPreferencesError}
+        fileCheckInfo={fileCheckInfo}
+        requestNotice={requestError && requestError.id === activeTab?.request.id ? requestError : null}
+        onDismissRequestNotice={() => setRequestError(current => current === requestError ? null : current)}
+      />}
       <div className="workspace-body">
         <CollectionSidebar readOnly={saving || treePending || applyingFiles} collections={collections} folders={folders} requests={requests} selectedId={activeId ?? undefined} onSelect={openRequest} onEdit={beginEdit}
           onDuplicateApi={loaded ? request => beginEdit({ kind: 'api', collectionId: request.collectionId, folderId: request.folderId, copySource: request }) : undefined}
@@ -719,7 +725,6 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
                 onRun={() => { void runRequest(activeTab.request) }}
                 onCancel={() => { void cancelRequest(activeTab.request.id) }}
               />
-              {requestError?.id === activeTab.request.id && <p className={`request-validation-error px-6 pb-2 text-sm ${requestError.kind === 'success' ? 'text-muted-foreground' : 'text-error'}`} role={requestError.kind === 'success' ? 'status' : 'alert'}>{requestError.message}</p>}
               <div className="request-response-layout">
                 <RequestEditor
                   environment={activeEnvironment}

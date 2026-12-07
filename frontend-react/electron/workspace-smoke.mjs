@@ -31,7 +31,7 @@ const git = (directory, ...args) => promisify(execFile)('git', ['-C', directory,
 async function wait(expression) {
   for (let attempt = 0; attempt < 150; attempt++) { if (await renderer.evaluate(expression)) { return }
     await delay(100) }
-  const message = await renderer.evaluate(`document.querySelector(${JSON.stringify(`${visible} .request-validation-error, ${visible} .response-error`)})?.textContent ?? ''`)
+  const message = await renderer.evaluate(`document.querySelector(${JSON.stringify(`${visible} .workspace-request-toast .workspace-toast-text, ${visible} .response-error`)})?.textContent ?? ''`)
   throw new Error(`UI condition timeout: ${expression}; message: ${message}`)
 }
 async function click(selector) {
@@ -209,7 +209,11 @@ try {
   await input(`${visible} input[aria-label="Query params 1행 값"]`, '[7, 8]')
   // 기존 저장 버튼으로 실제 파일에 쓰고 선택하지 않은 세트·환경·manifest는 보존합니다.
   await click(`${visible} .request-save`)
-  await wait(`document.querySelector(${JSON.stringify(`${visible} .request-validation-error`)})?.textContent==='저장했습니다.'`)
+  await wait(`document.querySelector(${JSON.stringify(`${visible} .workspace-request-toast .workspace-toast-text`)})?.textContent==='저장했습니다.'`)
+  await assertStatusAnnouncement('저장했습니다.')
+  assert.equal(await renderer.evaluate(`Boolean(document.querySelector('${visible} .workspace-toasts .workspace-request-toast'))`), true)
+  await click(`${visible} .workspace-request-toast button[aria-label="안내 알림 닫기"]`)
+  await wait(`!document.querySelector('${visible} .workspace-request-toast')`)
   const saved = JSON.parse(await readFile(apiFile, 'utf8'))
   assert.equal(saved.url, '/unsaved-folder-edit')
   assert.equal(saved.presets.find(preset => preset.id === saved.defaultPresetId).values.query[saved.request.query[0].id].value, '[7, 8]')
@@ -235,7 +239,7 @@ try {
   await writeFile(apiFile, JSON.stringify({ ...JSON.parse(beforeConflict), url: '/external-editor' }))
   await input(`${visible} .url-input`, '/keep-unsaved-after-conflict')
   await click(`${visible} .request-save`)
-  await wait(`document.querySelector(${JSON.stringify(`${visible} .request-validation-error`)})?.textContent.includes('기준 내용')`)
+  await wait(`document.querySelector(${JSON.stringify(`${visible} .workspace-request-toast .workspace-toast-text`)})?.textContent.includes('기준 내용')`)
   assert.equal(JSON.parse(await readFile(apiFile, 'utf8')).url, '/external-editor')
   assert.equal(await renderer.evaluate(`document.querySelector(${JSON.stringify(`${visible} .url-input`)}).value`), '/keep-unsaved-after-conflict')
   assert.equal(await renderer.evaluate(`document.querySelector(${JSON.stringify(`${visible} .request-save`)})?.disabled`), false)
@@ -398,7 +402,7 @@ try {
   }
   await input(`${visible} .url-input`, '/git-pulled-api')
   await click(`${visible} .request-save`)
-  await wait(`document.querySelector('${visible} .request-validation-error')?.textContent === '저장했습니다.'`)
+  await wait(`document.querySelector('${visible} .workspace-request-toast .workspace-toast-text')?.textContent === '저장했습니다.'`)
   const gitApiPath = `apis/${apiId}.json`
   assert.equal((await git(peer, 'diff', '--name-only')).stdout.trim(), gitApiPath)
   await click(`${visible} .workspace-git-local-trigger`)
@@ -487,7 +491,7 @@ try {
   assert.equal(await readFile(apiFile, 'utf8'), beforeHistory)
   assert.ok((await renderer.evaluate(`document.querySelector('${visible} .payload-picker').textContent`)).includes(otherPreset.name))
   await click(`${visible} .request-save`)
-  await wait(`document.querySelector('${visible} .request-validation-error')?.textContent === '저장했습니다.'`)
+  await wait(`document.querySelector('${visible} .workspace-request-toast .workspace-toast-text')?.textContent === '저장했습니다.'`)
   await main.evaluate(`workspaceSmoke.choices.push(${JSON.stringify(folder)});true`)
   const historyReopened = await renderer.evaluate(`window.apidocDesktop.workspace.open({requestId:${JSON.stringify(randomUUID())},payload:{source:'dialog'}})`)
   assert.equal(historyReopened.ok, true)
@@ -584,7 +588,7 @@ try {
     }
   }
   await click(`${visible} .request-save`)
-  await wait(`document.querySelector('${visible} .request-validation-error')?.textContent === '저장했습니다.'`)
+  await wait(`document.querySelector('${visible} .workspace-request-toast .workspace-toast-text')?.textContent === '저장했습니다.'`)
   const editedApi = JSON.parse(await readFile(newFile, 'utf8'))
   assert.equal(editedApi.method, 'PUT')
   assert.equal(editedApi.url, editorUrl)
@@ -615,7 +619,7 @@ try {
   const formatTrigger = `${visible} .body-format-select`
   async function saveBody(expectedFormat) {
     await click(`${visible} .request-save`)
-    await wait(`document.querySelector('${visible} .request-validation-error')?.textContent === '저장했습니다.'`)
+    await wait(`document.querySelector('${visible} .workspace-request-toast .workspace-toast-text')?.textContent === '저장했습니다.'`)
     const saved = JSON.parse(await readFile(newFile, 'utf8'))
     assert.equal(saved.request.body.format, expectedFormat)
     return { saved, values: saved.presets.find(preset => preset.id === saved.defaultPresetId).values }
@@ -900,7 +904,7 @@ try {
   await addApiVariable('presetVariables', 'route', 'preset')
   await wait(`document.querySelector('${variablePreview}')?.textContent.includes('https://dev.example.invalid/preset')`)
   await click(`${visible} .request-save`)
-  await wait(`document.querySelector('${visible} .request-validation-error')?.textContent === '저장했습니다.'`)
+  await wait(`document.querySelector('${visible} .workspace-request-toast .workspace-toast-text')?.textContent === '저장했습니다.'`)
   const varApiId = JSON.parse(await readFile(manifestFile, 'utf8')).collections.find(item => item.name === '화면 검증 컬렉션').apiIds[0]
   const variableFile = path.join(folder, 'apis', `${varApiId}.json`)
   const variableApi = JSON.parse(await readFile(variableFile, 'utf8'))
@@ -923,7 +927,7 @@ try {
   await wait(`document.querySelector('${variablePreview}')?.textContent.includes('Authorization: [인증값 숨김]')`)
   assert.ok(!(await renderer.evaluate(`document.querySelector('${variablePreview}').textContent`)).includes('Bearer preset'))
   await click(`${visible} .request-save`)
-  await wait(`document.querySelector('${visible} .request-validation-error')?.textContent === '저장했습니다.'`)
+  await wait(`document.querySelector('${visible} .workspace-request-toast .workspace-toast-text')?.textContent === '저장했습니다.'`)
   const persistedAuth = JSON.parse(await readFile(variableFile, 'utf8'))
   assert.deepEqual(persistedAuth.request.auth, { kind: 'bearer', token: '{{route}}' })
   assert.ok(!persistedAuth.request.headers.some(row => row.name.toLowerCase() === 'authorization'))
@@ -951,7 +955,7 @@ try {
   await wait(`document.querySelector('${variablePreview}')?.textContent.includes('Authorization: [인증값 숨김]')`)
   assert.ok(!(await renderer.evaluate(`document.querySelector('${variablePreview}').textContent`)).includes(secretFixture))
   await click(`${visible} .request-save`)
-  await wait(`document.querySelector('${visible} .request-validation-error')?.textContent === '저장했습니다.'`)
+  await wait(`document.querySelector('${visible} .workspace-request-toast .workspace-toast-text')?.textContent === '저장했습니다.'`)
   for (const file of [devFile, variableFile, path.join(process.env.APIDOC_TEST_USER_DATA_DIR, 'personal.sqlite')]) {
     assert.ok(!(await readFile(file)).includes(secretFixture))
   }
