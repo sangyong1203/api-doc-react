@@ -19,11 +19,10 @@ import { ResponseViewer } from '@/features/request-runner/components/ResponseVie
 import { WorkspaceTabs } from '@/features/workspace/components/WorkspaceTabs'
 import { RemoteChangesDialog } from '@/features/workspace/components/RemoteChangesDialog'
 import { GitLocalReviewDialog } from '@/features/workspace/components/GitLocalReviewDialog'
-import type { Environment, EnvironmentSecretEdit } from '@/features/environments/types'
 import { SAMPLE_COLLECTIONS, SAMPLE_FOLDERS, SAMPLE_REQUESTS } from '@/features/workspace/fixtures/sampleWorkspace'
 import type { SampleRequest, Workspace, WorkspaceTab } from '@/features/workspace/types'
 import { decodeFolderWorkspace, encodeApiEdit } from '@/features/workspace/storageModel'
-import { managedApi, type EditorPreferences, type SharedApi, type WorkspaceCommit, type WorkspaceSnapshot } from '@/types/desktopData'
+import { managedApi, type EditorPreferences, type SharedApi, type WorkspaceSnapshot } from '@/types/desktopData'
 import type { FolderWorkspace } from '@/features/workspace/storageModel'
 import type { CreateWorkspaceResult } from '@/features/workspace/types'
 import { useAppCloseProtection } from '@/hooks/useAppCloseProtection'
@@ -35,6 +34,7 @@ import { WorkspaceToasts } from './WorkspaceToasts'
 import { useWorkspaceConfirmation } from './useWorkspaceConfirmation'
 import { useWorkspaceDelete } from './useWorkspaceDelete'
 import { useWorkspaceEditorPreferences } from './useWorkspaceEditorPreferences'
+import { useWorkspaceEnvironments } from './useWorkspaceEnvironments'
 import { useWorkspaceFileChanges } from './useWorkspaceFileChanges'
 import { useWorkspaceRequestExecution } from './useWorkspaceRequestExecution'
 import { preparePresetRequest, useWorkspaceRequestSave } from './useWorkspaceRequestSave'
@@ -70,9 +70,6 @@ type WorkspaceSessionProps = {
 
 export function WorkspaceSession({ workspace, workspaces, visible, showSampleData, onSelect, onCreate, onOpen, native, busy, folderError, onSnapshot }: WorkspaceSessionProps) {
   const loaded = workspace.loaded
-  const [activeEnvironment, setActiveEnvironment] = useState<Environment>()
-  const [environmentSecrets, setEnvironmentSecrets] = useState<ReadonlyMap<string, string>>(() => new Map())
-  const lookupSecret = (reference: string) => activeEnvironment && environmentSecrets.get(`${activeEnvironment.id}:${reference}`)
   const initialRequests = loaded?.requests ?? (showSampleData ? SAMPLE_REQUESTS : [])
   const [documentOpen, setDocumentOpen] = useState(false)
   const [remoteChangesOpen, setRemoteChangesOpen] = useState(false)
@@ -137,6 +134,8 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     tabs, setTabs, setActiveId, setCollections, setFolders, setRequests, mergePresetRefresh,
   })
   const canUseWorkspaceFiles = useCallback(() => !saveBusy.current && !hasTreeSave() && !getPendingSaveApiId(), [hasTreeSave, getPendingSaveApiId])
+  const { activeEnvironment, setActiveEnvironment, hasSecret, lookupSecret, retainEnvironmentSecrets, saveEnvironments } =
+    useWorkspaceEnvironments({ getSnapshot, persistTree, hasEnvironmentSave, treePending })
 
   function canSaveRequest() {
     return !saveBusy.current && !hasTreeSave()
@@ -243,61 +242,6 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     onSnapshot(snapshot, refreshed)
   }
 
-  function retainEnvironmentSecrets(environments: Environment[], edits: EnvironmentSecretEdit[] = []) {
-    const references = new Set(environments.flatMap(environment => environment.variables
-      .filter(variable => variable.secretRef).map(variable => `${environment.id}:${variable.secretRef}`)))
-    setEnvironmentSecrets(current => {
-      const next = new Map([...current].filter(([reference]) => references.has(reference)))
-      for (const edit of edits) {
-        const key = `${edit.environmentId}:${edit.reference}`
-        if (!references.has(key)) { continue }
-        if (edit.value === null) { next.delete(key) }
-        else { next.set(key, edit.value) }
-      }
-      return next
-    })
-  }
-
-  async function saveEnvironments(environments: Environment[], edits: EnvironmentSecretEdit[]): Promise<string | null> {
-    if (hasEnvironmentSave() && treePending) {
-      const error = await persistTree()
-      if (!error) { retainEnvironmentSecrets(environments, edits) }
-      return error
-    }
-    const snapshot = snapshotRef.current
-    if (!snapshot) { return '작업 폴더를 열어 주세요.' }
-    const current = new Map(snapshot.environments.map(item => [item.id, item]))
-    const ids = environments.map(environment => environment.id)
-    const changes: WorkspaceCommit['changes'] = []
-    for (const environment of environments) {
-      const document = current.get(environment.id)
-      const original = document ? JSON.parse(document.json) as { name: string; variables: Array<{ id: string; name: string; enabled: boolean; value?: string; secretRef?: string }> } : undefined
-      const secrets = new Map(original?.variables.map(variable => [variable.id, variable.secretRef]))
-      const variables = environment.variables.map(({ id, name, enabled, value, secretRef: proposed }) => {
-        const secretRef = secrets.get(id) ?? proposed
-        return { id, name, enabled, ...(secretRef ? { secretRef } : { value }) }
-      })
-      const json = JSON.stringify({ formatVersion: 1, id: environment.id, name: environment.name, variables })
-      const unchanged = original?.name === environment.name && original.variables.length === variables.length
-        && variables.every((variable, index) => {
-          const previous = original.variables[index]
-          return previous.id === variable.id && previous.name === variable.name && previous.enabled === variable.enabled
-            && ('secretRef' in variable ? previous.secretRef === variable.secretRef : previous.value === variable.value)
-        })
-      if (!unchanged) {
-        changes.push({ action: 'put', kind: 'environment', id: environment.id, expectedHash: document?.hash ?? null, json })
-      }
-      current.delete(environment.id)
-    }
-    for (const document of current.values()) {
-      changes.push({ action: 'delete', kind: 'environment', id: document.id, expectedHash: document.hash })
-    }
-    const manifest = JSON.parse(snapshot.workspace.json) as { environmentIds: string[] }
-    const error = changes.length || JSON.stringify(ids) !== JSON.stringify(manifest.environmentIds)
-      ? await persistTree(undefined, undefined, undefined, { ids, changes }) : null
-    if (!error) { retainEnvironmentSecrets(environments, edits) }
-    return error
-  }
 
   function submitEntity(values: CollectionFormValues): string | null | Promise<string | null> {
     if (!editTarget) { return '편집할 항목을 선택하세요.' }
@@ -531,7 +475,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
         environmentPicker={{
           initialEnvironments: loaded?.environments,
           handle,
-          hasSecret: (environmentId, reference) => environmentSecrets.has(`${environmentId}:${reference}`),
+          hasSecret,
           onEnvironmentChange: setActiveEnvironment,
           onSave: loaded ? saveEnvironments : undefined,
           busy: fileActionsBusy,
