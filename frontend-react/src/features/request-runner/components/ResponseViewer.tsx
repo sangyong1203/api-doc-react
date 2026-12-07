@@ -77,11 +77,11 @@ function SaveResponseButton({ handle, downloadId }: { handle: string; downloadId
   }
 
   return (
-    <div className="response-save-actions mt-2 flex flex-wrap items-center gap-2">
+    <div className="response-save-actions flex flex-wrap items-center gap-x-2 gap-y-1">
       <Button className="response-save-button" size="sm" variant="outline" disabled={saving} onClick={() => void save()}>
         <ArrowDownToLine aria-hidden="true" />{saving ? '저장 중' : '파일 저장'}
       </Button>
-      {feedback && <span className="response-save-feedback text-xs" role={feedback.error ? 'alert' : 'status'}>{feedback.text}</span>}
+      {feedback && <span className="response-save-feedback basis-full break-words text-xs" role={feedback.error ? 'alert' : 'status'}>{feedback.text}</span>}
     </div>
   )
 }
@@ -89,18 +89,16 @@ function SaveResponseButton({ handle, downloadId }: { handle: string; downloadId
 function ResponseBody({ response, workspaceHandle }: { response: ResponseData; workspaceHandle?: string }) {
   const displayedBody = useMemo(() => response.bodyKind === 'json' ? formatJsonBody(response.body) : response.body,
     [response.body, response.bodyKind])
-  const bodyLabel = response.sizeBytes === 0 ? '본문 없음'
-    : { json: 'JSON', text: '텍스트', binary: '바이너리' }[response.bodyKind]
-
   return (
     <section className="response-body min-w-0" aria-label="응답 본문">
-      <p className="response-body-format request-snapshot-notice break-all">
-        {bodyLabel} · Content-Type {response.contentType ?? '(없음)'}
-      </p>
+      {response.downloadId && workspaceHandle && (
+        <div className="response-body-toolbar flex justify-end">
+          <SaveResponseButton key={response.downloadId} handle={workspaceHandle} downloadId={response.downloadId} />
+        </div>
+      )}
       {response.bodyKind === 'binary'
         ? <p className="response-binary-notice request-snapshot-notice">바이너리, 압축 또는 UTF-8로 읽을 수 없는 본문은 미리보기를 제공하지 않습니다.</p>
         : <pre className="response-code"><code>{displayedBody || '(본문 없음)'}</code></pre>}
-      {response.downloadId && workspaceHandle && <SaveResponseButton key={response.downloadId} handle={workspaceHandle} downloadId={response.downloadId} />}
     </section>
   )
 }
@@ -203,7 +201,7 @@ export function ResponseViewer({ execution, requestSnapshot, live, workspaceHand
                   </EmptyHeader>
                 </Empty>
               )}
-              {live && <p className="response-measurement-notice request-snapshot-notice">
+              {live && execution.status === 'complete' && <p className="response-measurement-notice mt-3 border-t pt-2 text-xs text-muted-foreground">
                 경과 시간은 요청 시작부터 본문 수신 완료까지입니다. 크기는 헤더를 제외한 수신 본문 바이트입니다. 본문 수신 한도는 {HTTP_RESPONSE_LIMIT_MIB} MiB입니다.
               </p>}
             </TabsContent>
