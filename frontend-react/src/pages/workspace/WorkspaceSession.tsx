@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { FolderOpen } from 'lucide-react'
 import { ApiDocumentationDialog } from '@/features/documentation/components/ApiDocumentationDialog'
 import { ApiDocumentationEditor } from '@/features/documentation/components/ApiDocumentationEditor'
@@ -20,7 +20,7 @@ import { WorkspaceTabs } from '@/features/workspace/components/WorkspaceTabs'
 import { RemoteChangesDialog } from '@/features/workspace/components/RemoteChangesDialog'
 import { GitLocalReviewDialog } from '@/features/workspace/components/GitLocalReviewDialog'
 import { SAMPLE_COLLECTIONS, SAMPLE_FOLDERS, SAMPLE_REQUESTS } from '@/features/workspace/fixtures/sampleWorkspace'
-import type { SampleRequest, Workspace, WorkspaceTab } from '@/features/workspace/types'
+import type { Workspace, WorkspaceTab } from '@/features/workspace/types'
 import type { EditorPreferences, WorkspaceSnapshot } from '@/types/desktopData'
 import type { FolderWorkspace } from '@/features/workspace/storageModel'
 import type { CreateWorkspaceResult } from '@/features/workspace/types'
@@ -41,7 +41,7 @@ import { useWorkspacePayloadPresets } from './useWorkspacePayloadPresets'
 import { useWorkspaceRequestSave } from './useWorkspaceRequestSave'
 import { useWorkspaceSaveHistory } from './useWorkspaceSaveHistory'
 import { useWorkspaceTreePersistence } from './useWorkspaceTreePersistence'
-import { createInitialPreset, createTab, restoreEditorTabs } from './workspaceEditorTabs'
+import { useWorkspaceTabs } from './useWorkspaceTabs'
 
 export type SessionWorkspace = Workspace & { loaded?: FolderWorkspace; editorPreferences?: EditorPreferences; editorPreferencesWarning?: string }
 
@@ -75,14 +75,8 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   const saveBusy = useRef(false)
   const [saving, setSaving] = useState(false)
   const { confirmation, requestConfirmation, dismissConfirmation, restoreConfirmationFocus } = useWorkspaceConfirmation()
-  const [tabs, setTabs] = useState(() => restoreEditorTabs(initialRequests, loaded, workspace.editorPreferences))
-  const [activeId, setActiveId] = useState<string | null>(() => {
-    const savedId = workspace.editorPreferences?.activeApiId
-    return tabs.some(tab => tab.request.id === savedId) ? savedId ?? null : tabs[0]?.request.id ?? null
-  })
-  const latestTabs = useRef(tabs)
-  useLayoutEffect(() => { latestTabs.current = tabs }, [tabs])
-  const activeTab = tabs.find((tab) => tab.request.id === activeId)
+  const { tabs, setTabs, activeId, setActiveId, activeTab, latestTabs, updateTab, openRequest, closeTab } =
+    useWorkspaceTabs(initialRequests, loaded, workspace.editorPreferences)
   const getSnapshot = useCallback(() => snapshotRef.current, [])
   const {
     presetsByApi, setPresetsByApi, defaultPresets, presetDirty, getNewPresetValues, forgetNewPresetValues,
@@ -190,20 +184,6 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     setRequestError(null)
   }
 
-  function updateTab(id: string, update: (tab: WorkspaceTab) => WorkspaceTab) {
-    setTabs((current) => current.map((tab) => tab.request.id === id ? update(tab) : tab))
-  }
-
-  function openRequest(request: SampleRequest) {
-    if (!tabs.some((tab) => tab.request.id === request.id)) {
-      const presets = presetsByApi[request.id] ?? [createInitialPreset(request)]
-      const preset = presets.find((item) => item.id === defaultPresets[request.id]) ?? presets[0]
-      const tab = createTab(request, preset)
-      setTabs((current) => [...current, tab])
-    }
-    setActiveId(request.id)
-  }
-
   function setSaveInProgress(inProgress: boolean) {
     saveBusy.current = inProgress
     setSaving(inProgress)
@@ -229,34 +209,6 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
       setFolders((current) => current.filter((item) => item.collectionId !== target.id))
     } else if (target.kind === 'folder') {
       setFolders((current) => current.filter((item) => item.id !== target.id))
-    }
-  }
-
-  function closeTab(id: string, trigger?: HTMLButtonElement, confirmed = false) {
-    if (loaded && latestTabs.current.some(tab => tab.request.id === id && tab.execution.status === 'running')) {
-      setRequestError({ id, message: 'HTTP 실행이 끝난 뒤 탭을 닫아 주세요.' })
-      return
-    }
-    if (getPendingSaveApiId() === id) { setRequestError({ id, message: '저장 작업의 상태를 먼저 확인해 주세요.' }); return }
-    const target = tabs.find((tab) => tab.request.id === id)
-    if (!target) {
-      return
-    }
-    const snapshot = snapshotRef.current
-    const dirty = isDirty(target, snapshot)
-    if (!confirmed && (dirty || target.execution.status === 'running')) {
-      requestConfirmation({ title: `${target.request.name} 탭 닫기`,
-        description: <>{dirty && <><span className="tab-close-unsaved-warning text-warning">미저장</span>{' 변경이 사라집니다. '}</>}{target.execution.status === 'running' && '실행 중인 요청을 중단합니다. '}탭을 닫으시겠습니까?</>,
-        actionLabel: '탭 닫기', onConfirm: () => closeTab(id, undefined, true) }, trigger)
-      return
-    }
-    discardPresetEdits(id, snapshot)
-    discardSampleExecution(id)
-    const remaining = tabs.filter((tab) => tab.request.id !== id)
-    const index = tabs.findIndex((tab) => tab.request.id === id)
-    setTabs(remaining)
-    if (activeId === id) {
-      setActiveId(remaining[Math.min(index, remaining.length - 1)]?.request.id ?? null)
     }
   }
 
@@ -312,14 +264,16 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
         onDismissRequestNotice={() => setRequestError(current => current === requestError ? null : current)}
       />}
       <div className="workspace-body">
-        <CollectionSidebar readOnly={saving || treePending || applyingFiles} collections={collections} folders={folders} requests={requests} selectedId={activeId ?? undefined} onSelect={openRequest} onEdit={beginEdit}
+        <CollectionSidebar readOnly={saving || treePending || applyingFiles} collections={collections} folders={folders} requests={requests} selectedId={activeId ?? undefined} onSelect={request => openRequest(request, presetsByApi, defaultPresets)} onEdit={beginEdit}
           onDuplicateApi={loaded ? request => beginEdit({ kind: 'api', collectionId: request.collectionId, folderId: request.folderId, copySource: request }) : undefined}
           onDelete={requestDelete}
           onReorder={loaded ? reorderEntity : undefined} />
         <Separator orientation="vertical" className="workspace-sidebar-divider" />
         <Tabs className="workspace-main" value={activeId ?? ''} onValueChange={setActiveId}>
           <div className="workspace-tab-bar">
-            <WorkspaceTabs tabs={tabs} onClose={closeTab} />
+            <WorkspaceTabs tabs={tabs} onClose={(id, trigger) => closeTab({
+              getSnapshot, getPendingSaveApiId, isDirty, requestConfirmation, discardPresetEdits, discardSampleExecution, setRequestError,
+            }, id, trigger)} />
           </div>
           <Separator />
           {activeTab ? (
