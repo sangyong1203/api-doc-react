@@ -13,8 +13,7 @@ import { Tabs, TabsContent } from '@/components/ui/tabs'
 import { CollectionSidebar } from '@/features/collections/components/CollectionSidebar'
 import { CollectionEditDialog } from '@/features/collections/components/CollectionEditDialog'
 import type { CollectionDeleteTarget, CollectionDialogTarget, CollectionFormValues } from '@/features/collections/types'
-import { createMultipartParts, importBody, validateRequest, withDefaultBodyView } from '@/features/api-editor/requestSchema'
-import { prepareRequest } from '@/features/api-editor/requestVariables'
+import { importBody, validateRequest, withDefaultBodyView } from '@/features/api-editor/requestSchema'
 import { RequestEditor } from '@/features/api-editor/components/RequestEditor'
 import { RequestToolbar } from '@/features/api-editor/components/RequestToolbar'
 import { PayloadPicker } from '@/features/payload-presets/components/PayloadPicker'
@@ -24,8 +23,8 @@ import { WorkspaceTabs } from '@/features/workspace/components/WorkspaceTabs'
 import { RemoteChangesDialog } from '@/features/workspace/components/RemoteChangesDialog'
 import { GitLocalReviewDialog } from '@/features/workspace/components/GitLocalReviewDialog'
 import type { Environment, EnvironmentSecretEdit } from '@/features/environments/types'
-import { createSampleResponse, SAMPLE_COLLECTIONS, SAMPLE_FOLDERS, SAMPLE_REQUESTS } from '@/features/workspace/fixtures/sampleWorkspace'
-import type { RequestField, SampleRequest, Workspace, WorkspaceTab } from '@/features/workspace/types'
+import { SAMPLE_COLLECTIONS, SAMPLE_FOLDERS, SAMPLE_REQUESTS } from '@/features/workspace/fixtures/sampleWorkspace'
+import type { SampleRequest, Workspace, WorkspaceTab } from '@/features/workspace/types'
 import { decodeFolderWorkspace, decodeHistoryRequest, encodeApiEdit } from '@/features/workspace/storageModel'
 import { managedApi, type CommittedWorkspace, type EditorPreferences, type PutDocument, type RemoteWorkspaceCheck, type SaveHistorySummary, type SharedApi, type WorkspaceCommit, type WorkspaceSnapshot } from '@/types/desktopData'
 import type { FolderWorkspace } from '@/features/workspace/storageModel'
@@ -35,13 +34,8 @@ import { ExternalFileChangeDialog } from './ExternalFileChangeDialog'
 import { WorkspaceHeader } from './WorkspaceHeader'
 import { WorkspaceToasts } from './WorkspaceToasts'
 import { useWorkspaceEditorPreferences } from './useWorkspaceEditorPreferences'
+import { useWorkspaceRequestExecution } from './useWorkspaceRequestExecution'
 import { createInitialPreset, createTab, restoreEditorTabs } from './workspaceEditorTabs'
-
-function copyActiveFields(fields: RequestField[]): Array<Pick<RequestField, 'name' | 'value'>> {
-  return fields
-    .filter((field) => field.enabled && field.name.trim())
-    .map(({ name, value }) => ({ name, value }))
-}
 
 export type SessionWorkspace = Workspace & { loaded?: FolderWorkspace; editorPreferences?: EditorPreferences; editorPreferencesWarning?: string }
 type TreeFolder = { id: string; name: string; apiIds: string[] }
@@ -124,8 +118,6 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   })
   const latestTabs = useRef(tabs)
   useLayoutEffect(() => { latestTabs.current = tabs }, [tabs])
-  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
-  const httpRunning = useRef<{ executionId: string; apiId: string; sent: boolean; cancelled: boolean } | null>(null)
   const newValues = useRef(new Map<string, SharedApi['presets'][number]['values']>())
   const activeTab = tabs.find((tab) => tab.request.id === activeId)
   const deleteRequests = deleteTarget ? requests.filter((request) => deleteTarget.kind === 'collection'
@@ -134,29 +126,32 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   const deleteRequestIds = new Set(deleteRequests.map((request) => request.id))
   const deleteFolderCount = deleteTarget?.kind === 'collection' ? folders.filter((folder) => folder.collectionId === deleteTarget.id).length : 0
   const affectedTabs = tabs.filter((tab) => deleteRequestIds.has(tab.request.id))
-  function presetDirty(id: string, snapshot = snapshotRef.current) {
+  function presetDirty(id: string, snapshot: WorkspaceSnapshot | undefined) {
     const doc = snapshot?.apis.find(item => item.id === id)
     if (!doc) { return false }
     const original = JSON.parse(doc.json) as SharedApi
     const metadata = (items: Pick<PayloadPreset, 'id' | 'name' | 'description'>[]) => items.map(({ id, name, description }) => [id, name, description])
     return defaultPresets[id] !== original.defaultPresetId || JSON.stringify(metadata(presetsByApi[id] ?? [])) !== JSON.stringify(metadata(original.presets))
   }
-  const isDirty = (tab: WorkspaceTab) => presetDirty(tab.request.id) || JSON.stringify(tab.request) !== JSON.stringify(tab.saved)
-  const dirtyDeleteCount = affectedTabs.filter(isDirty).length
+  // 화면은 공개된 snapshot으로 표시하고 비동기 파일 작업은 시작할 때 잡은 기준을 전달합니다.
+  const isDirty = (tab: WorkspaceTab, snapshot: WorkspaceSnapshot | undefined) =>
+    presetDirty(tab.request.id, snapshot) || JSON.stringify(tab.request) !== JSON.stringify(tab.saved)
+  const dirtyDeleteCount = affectedTabs.filter(tab => isDirty(tab, loaded?.snapshot)).length
   const runningDeleteCount = affectedTabs.filter((tab) => tab.execution.status === 'running').length
   useAppCloseProtection(
-    tabs.some(isDirty),
+    tabs.some(tab => isDirty(tab, loaded?.snapshot)),
     saving || applyingFiles || tabs.some((tab) => tab.execution.status === 'running'),
   )
 
-  useEffect(() => {
-    const pendingTimers = timers.current
-    return () => {
-      pendingTimers.forEach((timer) => clearTimeout(timer))
-    }
-  }, [])
-
   const handle = loaded?.connection.handle
+  const { runRequest, cancelRequest, isLiveRequestRunning, discardSampleExecution } = useWorkspaceRequestExecution({
+    handle,
+    variables: activeEnvironment?.variables,
+    lookupSecret,
+    canRunLiveRequest: () => !saveBusy.current && !treeSave.current && !folderSave.current,
+    updateTab,
+    setRequestError,
+  })
   const editorPreferencesError = useWorkspaceEditorPreferences(handle, tabs, activeId, workspace.editorPreferencesWarning)
 
   useEffect(() => {
@@ -223,7 +218,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
         || request.collectionId !== tab.saved.collectionId || request.folderId !== tab.saved.folderId
     }
     const current = latestTabs.current
-    const conflicts = current.filter(tab => changed(tab) && isDirty(tab))
+    const conflicts = current.filter(tab => changed(tab) && isDirty(tab, base))
     if (conflicts.length) {
       return `미저장 편집과 겹치는 API가 있습니다. 변경을 보관하거나 해당 탭에서 편집을 버린 뒤 다시 반영해 주세요. (${conflicts.map(tab => tab.saved.name).join(', ')})`
     }
@@ -251,7 +246,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
 
   async function applyExternalFiles() {
     const desktop = window.apidocDesktop?.workspace, base = snapshotRef.current
-    if (!desktop || !loaded || !base || saveBusy.current || treeSave.current || folderSave.current || httpRunning.current) { return }
+    if (!desktop || !loaded || !base || saveBusy.current || treeSave.current || folderSave.current || isLiveRequestRunning()) { return }
     saveBusy.current = true
     setApplyingFiles(true)
     setExternalError(null)
@@ -269,7 +264,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   async function applyRemoteChanges(preview: RemoteWorkspaceCheck, apiId: string | null): Promise<RemoteWorkspaceCheck> {
     const desktop = window.apidocDesktop?.workspace
     const base = snapshotRef.current
-    if (!desktop || !handle || !base || saveBusy.current || treeSave.current || folderSave.current || httpRunning.current) {
+    if (!desktop || !handle || !base || saveBusy.current || treeSave.current || folderSave.current || isLiveRequestRunning()) {
       throw new Error('현재 작업이 끝난 뒤 변경을 반영해 주세요.')
     }
     if (base.revision !== preview.localRevision) {
@@ -277,7 +272,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     }
     const selected = new Set(apiId === null ? preview.apis.map(api => api.id) : [apiId])
     const wholeTree = apiId === null && preview.workspaceChanged
-    const dirty = latestTabs.current.filter(tab => (wholeTree || selected.has(tab.request.id)) && isDirty(tab))
+    const dirty = latestTabs.current.filter(tab => (wholeTree || selected.has(tab.request.id)) && isDirty(tab, base))
     if (dirty.length) {
       throw new Error(`미저장 편집을 먼저 처리해 주세요. (${dirty.map(tab => tab.request.name).join(', ')})`)
     }
@@ -579,7 +574,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
       return
     }
     // 포함 API의 실행을 먼저 해제하여 삭제 이후 결과가 다시 생성되지 않게 합니다.
-    deleteRequestIds.forEach((id) => { clearTimeout(timers.current.get(id)); timers.current.delete(id) })
+    deleteRequestIds.forEach(discardSampleExecution)
     setRequests((current) => current.filter((request) => !deleteRequestIds.has(request.id)))
     setPresetsByApi((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !deleteRequestIds.has(id))))
     setHistoryByApi((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !deleteRequestIds.has(id))))
@@ -605,7 +600,8 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     if (!target) {
       return
     }
-    const dirty = isDirty(target)
+    const snapshot = snapshotRef.current
+    const dirty = isDirty(target, snapshot)
     if (!confirmed && (dirty || target.execution.status === 'running')) {
       tabCloseFocus.current = trigger ?? null
       setConfirmation({ title: `${target.request.name} 탭 닫기`,
@@ -613,15 +609,13 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
         actionLabel: '탭 닫기', onConfirm: () => closeTab(id, undefined, true) })
       return
     }
-    const snapshot = snapshotRef.current
-    if (loaded && snapshot && presetDirty(id)) {
+    if (loaded && snapshot && presetDirty(id, snapshot)) {
       const original = decodeFolderWorkspace(loaded.connection, snapshot)
       for (const preset of presetsByApi[id] ?? []) { newValues.current.delete(preset.id) }
       setPresetsByApi(current => ({ ...current, [id]: original.presetsByApi[id] }))
       setDefaultPresets(current => ({ ...current, [id]: original.defaultPresets[id] }))
     }
-    clearTimeout(timers.current.get(id))
-    timers.current.delete(id)
+    discardSampleExecution(id)
     const remaining = tabs.filter((tab) => tab.request.id !== id)
     const index = tabs.findIndex((tab) => tab.request.id === id)
     setTabs(remaining)
@@ -702,102 +696,6 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     if (defaultPresets[activeTab.request.id] === id) { setDefaultPresets((current) => ({ ...current, [activeTab.request.id]: fallback.id })) }
   }
 
-  // 요청 ID별 타이머를 관리해 탭 전환·취소·닫기 후 다른 탭에 결과가 섞이지 않게 합니다.
-  async function runRequest() {
-    if (!activeTab || httpRunning.current || timers.current.has(activeTab.request.id)) {
-      return
-    }
-    if (loaded && (saveBusy.current || treeSave.current || folderSave.current)) { return }
-    const prepared = prepareRequest(activeTab.request, activeEnvironment?.variables, lookupSecret)
-    if (!prepared.request) { setRequestError({ id: activeTab.request.id, message: prepared.error }); return }
-    const { request, preview } = prepared
-    const format = request.bodyFormat ?? 'none'
-    setRequestError(null)
-    // 실행 이후 편집과 독립적으로 당시 본문·파라미터·헤더를 유지합니다.
-    const requestSnapshot = {
-      requestUrl: preview.url,
-      bodyFormat: request.bodyFormat,
-      body: preview.body,
-      pathParams: copyActiveFields(preview.pathParams),
-      queryParams: preview.query.fields,
-      queryString: preview.query.queryString,
-      headers: copyActiveFields(preview.headers),
-    }
-    updateTab(request.id, (tab) => ({ ...tab, execution: { status: 'running' }, requestSnapshot }))
-    if (loaded) {
-      const running = { executionId: crypto.randomUUID(), apiId: request.id, sent: false, cancelled: false }
-      httpRunning.current = running
-      try {
-        let body: import('@/types/desktopData').HttpRequestBody
-        try {
-          body = format === 'multipart' ? { format, parts: await createMultipartParts(request) } : { format, text: prepared.body }
-        } catch (error) {
-          updateTab(request.id, tab => ({ ...tab, execution: running.cancelled
-            ? { status: 'cancelled' }
-            : { status: 'error', message: error instanceof Error ? error.message : '요청 본문을 준비할 수 없습니다.' } }))
-          return
-        }
-        if (running.cancelled) {
-          updateTab(request.id, tab => ({ ...tab, execution: { status: 'cancelled' } }))
-          return
-        }
-        running.sent = true
-        const result = await window.apidocDesktop?.http.execute({ requestId: crypto.randomUUID(), payload: {
-          handle: loaded.connection.handle, executionId: running.executionId, apiId: request.id, method: request.method, url: prepared.url,
-          headers: copyActiveFields(request.headers), body,
-        } })
-        updateTab(request.id, tab => {
-          if (!result?.ok) {
-            if (result?.error.code === 'HTTP_CANCELLED') {
-              return { ...tab, execution: { status: 'cancelled' } }
-            }
-            const message = !result || ['IPC_TIMEOUT', 'IPC_UNAVAILABLE', 'HTTP_TIMEOUT', 'HTTP_NETWORK_FAILED'].includes(result.error.code)
-              ? '응답을 받지 못했습니다. 요청을 다시 보내기 전에 서버에서 처리 성공 여부를 확인해 주세요.'
-              : result.error.message
-            return { ...tab, execution: { status: 'error', message } }
-          }
-          const { sent } = result.data
-          const headers = sent.generatedContentType
-            ? [...requestSnapshot.headers.filter(header => header.name.toLowerCase() !== 'content-type'), { name: 'Content-Type', value: sent.generatedContentType }]
-            : requestSnapshot.headers
-          return { ...tab, execution: { status: 'complete', response: result.data }, requestSnapshot: { ...requestSnapshot, headers, sentBodyBytes: sent.bodyBytes } }
-        })
-      } catch {
-        updateTab(request.id, tab => ({ ...tab, execution: { status: 'error', message: '응답을 받지 못했습니다. 요청을 다시 보내기 전에 서버에서 처리 성공 여부를 확인해 주세요.' } }))
-      } finally { httpRunning.current = null }
-      return
-    }
-    const timer = setTimeout(() => {
-      timers.current.delete(request.id)
-      updateTab(request.id, (tab) => ({ ...tab,
-        execution: { status: 'complete', response: createSampleResponse(request.id, request.method) },
-      }))
-    }, 1200)
-    timers.current.set(request.id, timer)
-  }
-
-  async function cancelRequest() {
-    if (!activeId) {
-      return
-    }
-    if (loaded) {
-      const running = httpRunning.current
-      if (!running || running.apiId !== activeId) { return }
-      if (!running.sent) { running.cancelled = true; return }
-      const result = await window.apidocDesktop?.http.cancel({
-        requestId: crypto.randomUUID(),
-        payload: { handle: loaded.connection.handle, executionId: running.executionId },
-      })
-      if (!result?.ok && httpRunning.current === running) {
-        setRequestError({ id: activeId, message: result?.error.message ?? 'HTTP 취소 요청을 확인할 수 없습니다.' })
-      }
-      return
-    }
-    clearTimeout(timers.current.get(activeId))
-    timers.current.delete(activeId)
-    updateTab(activeId, (tab) => ({ ...tab, execution: { status: 'cancelled' } }))
-  }
-
   async function finishFolderSave(result: CommittedWorkspace) {
     const pending = folderSave.current, desktop = window.apidocDesktop?.workspace
     if (!pending || !desktop || !loaded) { return }
@@ -848,7 +746,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
       try {
         const staged = sharedPresets(snapshot, activeTab.request.id)
         const document = snapshot.apis.find(item => item.id === activeTab.request.id)!
-        const management = presetDirty(activeTab.request.id)
+        const management = presetDirty(activeTab.request.id, snapshot)
         const onlyPresets = management && JSON.stringify(activeTab.request) === JSON.stringify(activeTab.saved)
         const submitted = onlyPresets ? activeTab.request : preparePresetRequest(activeTab.request, staged.presets.find(preset => preset.id === presetId)!)
         // 관리 변경만 저장할 때는 복제한 값과 원본 명세를 직렬화 과정에서 바꾸지 않습니다.
@@ -1026,15 +924,15 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
                 request={activeTab.request}
                 collectionName={collections.find((item) => item.id === activeTab.request.collectionId)?.name ?? ''}
                 folderName={folders.find((item) => item.id === activeTab.request.folderId)?.name}
-                dirty={isDirty(activeTab)}
+                dirty={isDirty(activeTab, loaded?.snapshot)}
                 running={activeTab.execution.status === 'running'}
                 onChange={(request) => { setRequestError(null); updateTab(request.id, (tab) => ({ ...tab, request })) }}
                 onSave={saveRequest}
                 onDocument={() => setDocumentOpen(true)}
                 onHistory={() => { void openHistory() }}
                 runBlocked={Boolean(loaded && (saving || applyingFiles || treePending || pendingSaveId || tabs.some(tab => tab.execution.status === 'running')))}
-                onRun={() => { void runRequest() }}
-                onCancel={cancelRequest}
+                onRun={() => { void runRequest(activeTab.request) }}
+                onCancel={() => { void cancelRequest(activeTab.request.id) }}
               />
               {requestError?.id === activeTab.request.id && <p className={`request-validation-error px-6 pb-2 text-sm ${requestError.kind === 'success' ? 'text-muted-foreground' : 'text-error'}`} role={requestError.kind === 'success' ? 'status' : 'alert'}>{requestError.message}</p>}
               <div className="request-response-layout">

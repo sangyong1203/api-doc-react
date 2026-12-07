@@ -678,6 +678,28 @@ try {
   await once(uploadServer, 'listening')
   try {
     await input(`${visible} .url-input`, `http://127.0.0.1:${uploadServer.address().port}/upload`)
+    // 첨부 파일 읽기를 멈춰 전송 전 취소를 검증합니다.
+    await renderer.evaluate(`(() => {
+      const original = File.prototype.arrayBuffer
+      window.releaseUploadRead = null
+      File.prototype.arrayBuffer = function () {
+        return new Promise(resolve => { window.releaseUploadRead = () => resolve(original.call(this)) })
+      }
+      window.restoreUploadRead = () => {
+        File.prototype.arrayBuffer = original
+        window.releaseUploadRead?.()
+        delete window.releaseUploadRead
+        delete window.restoreUploadRead
+      }
+      return true
+    })()`)
+    try {
+      await click(`${visible} .request-send`)
+      await wait('typeof window.releaseUploadRead === "function"')
+      await click(`${visible} .request-send`)
+    } finally { await renderer.evaluate('window.restoreUploadRead();true') }
+    await wait(`document.querySelector('${visible}')?.textContent.includes('실행이 취소되었습니다')`)
+    assert.equal(sentMultipart, undefined)
     await click(`${visible} .request-send`)
     await wait(`document.querySelector('${visible} .response-metrics')?.textContent.includes('204')`)
     assert.match(sentMultipart.contentType, /^multipart\/form-data; boundary=/)
@@ -951,8 +973,13 @@ try {
   let receivedRequest
   let slowConnectionClosed = false
   let lostResponses = 0
+  let tabResponse
   const httpServer = createServer((request, response) => {
     receivedRequest = { url: request.url, method: request.method, authorized: request.headers.authorization === `Bearer ${secretFixture}` }
+    if (request.url === '/tab-response') {
+      tabResponse = response
+      return
+    }
     if (request.url === '/cancel-test') {
       response.once('close', () => { slowConnectionClosed = true })
       response.writeHead(200, { 'content-type': 'text/plain' }).write('partial')
@@ -979,6 +1006,30 @@ try {
   httpServer.listen(0, '127.0.0.1')
   await once(httpServer, 'listening')
   try {
+    const activeTabId = () => renderer.evaluate(`document.querySelector('${visible} .workspace-tab-select[data-state="active"]')?.id`)
+    const requestTabId = await activeTabId()
+    assert.ok(requestTabId)
+    const requestTab = `[id=${JSON.stringify(requestTabId)}]`
+    await menu('화면 검증 컬렉션', 'API 추가')
+    await input('.api-url-input', '/response-tab-fixture')
+    await submitTree('응답 분리 검증 API')
+    const otherTabId = await activeTabId()
+    assert.ok(otherTabId && otherTabId !== requestTabId)
+    const otherTab = `[id=${JSON.stringify(otherTabId)}]`
+    await click(requestTab)
+    await input(`${visible} .url-input`, `http://127.0.0.1:${httpServer.address().port}/tab-response`)
+    await click(`${visible} .request-send`)
+    for (let attempt = 0; attempt < 100 && !tabResponse; attempt++) { await delay(50) }
+    assert.ok(tabResponse)
+    try {
+      await click(otherTab)
+      await wait(`document.querySelector(${JSON.stringify(otherTab)})?.getAttribute('data-state') === 'active'`)
+    } finally { tabResponse.writeHead(200, { 'content-type': 'text/plain' }).end('실행한 탭의 응답') }
+    await wait(`!document.querySelector(${JSON.stringify(requestTab + ' [aria-label="실행 중"]')})`)
+    assert.ok(!(await renderer.evaluate(`document.querySelector('${visible} .response-code')?.textContent ?? ''`)).includes('실행한 탭의 응답'))
+    await click(requestTab)
+    await wait(`document.querySelector('${visible} .response-code')?.textContent === '실행한 탭의 응답'`)
+
     await input(`${visible} .url-input`, `http://127.0.0.1:${httpServer.address().port}/cancel-test`)
     await click(`${visible} .request-send`)
     for (let attempt = 0; attempt < 100 && receivedRequest?.url !== '/cancel-test'; attempt++) { await delay(50) }
@@ -1058,6 +1109,7 @@ try {
     console.log('Response file UI passed: suggested filename, cancelled save, original bytes, cancelled and approved overwrite.')
     assert.equal(JSON.parse(await readFile(variableFile, 'utf8')).url, '{{baseUrl}}/{{route}}')
     await input(`${visible} .url-input`, '{{baseUrl}}/{{route}}')
+    await click(sectionButton('variables'))
     console.log('HTTP UI passed: unsaved URL, selected preset, live authentication and original 422 response.')
   } finally {
     httpServer.closeAllConnections()
