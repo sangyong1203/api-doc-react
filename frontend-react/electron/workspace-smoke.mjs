@@ -758,7 +758,7 @@ try {
     await pressKey('Escape', 'Escape', 27)
     await wait(`!document.querySelector('.workspace-confirmation-dialog') && Boolean(document.querySelector('${externalMessage}'))`)
   } finally { await writeFile(newFile, apiOnDisk) }
-  await click(`${externalMessage} .workspace-external-later`)
+  await pressKey('Escape', 'Escape', 27)
   await wait(`!document.querySelector('${externalMessage}')`)
   assert.equal(await readEditorUrl(), '/unsaved-tab-close')
   console.log('Keyboard UI passed: workspace menu and picker, API tab arrows, alert cancel focus, Escape preserves edit and restores focus.')
@@ -1048,6 +1048,13 @@ try {
     for (let attempt = 0; attempt < 100 && receivedRequest?.url !== '/cancel-test'; attempt++) { await delay(50) }
     assert.equal(receivedRequest?.url, '/cancel-test')
     await assertStatusAnnouncement('실행 중')
+    const apiBeforeRunningDelete = await readFile(variableFile, 'utf8')
+    await menu(persistedAuth.name, '삭제')
+    await wait("document.querySelector('.delete-running-warning')?.textContent === 'HTTP 실행이 끝난 뒤 삭제할 수 있습니다.'")
+    assert.equal(await renderer.evaluate("document.querySelector('.collection-dialog-actions button:last-child')?.disabled"), true)
+    await click('.collection-delete-dialog .collection-dialog-actions button:first-child')
+    await wait("!document.querySelector('.collection-delete-dialog')")
+    assert.equal(await readFile(variableFile, 'utf8'), apiBeforeRunningDelete)
     await click(`${visible} .request-send`)
     await wait(`document.querySelector('${visible}')?.textContent.includes('실행이 취소되었습니다')`)
     await assertStatusAnnouncement('실행 취소됨')

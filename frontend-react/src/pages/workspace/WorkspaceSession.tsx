@@ -5,7 +5,6 @@ import { ApiDocumentationEditor } from '@/features/documentation/components/ApiD
 import { ApiSaveHistoryDialog } from '@/features/history/components/ApiSaveHistoryDialog'
 import { copyHistoryRequest, restoreHistoryRequest, type ApiSaveHistory } from '@/features/history/types'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { Separator } from '@/components/ui/separator'
 import { Tabs, TabsContent } from '@/components/ui/tabs'
@@ -29,11 +28,13 @@ import { managedApi, type CommittedWorkspace, type EditorPreferences, type PutDo
 import type { FolderWorkspace } from '@/features/workspace/storageModel'
 import type { CreateWorkspaceResult } from '@/features/workspace/types'
 import { useAppCloseProtection } from '@/hooks/useAppCloseProtection'
+import { CollectionDeleteDialog } from './CollectionDeleteDialog'
 import { ExternalFileChangeDialog } from './ExternalFileChangeDialog'
 import { WorkspaceConfirmationDialog } from './WorkspaceConfirmationDialog'
 import { WorkspaceHeader } from './WorkspaceHeader'
 import { WorkspaceToasts } from './WorkspaceToasts'
 import { useWorkspaceConfirmation } from './useWorkspaceConfirmation'
+import { useWorkspaceDelete, type TreeCollection } from './useWorkspaceDelete'
 import { useWorkspaceEditorPreferences } from './useWorkspaceEditorPreferences'
 import { useWorkspaceFileChanges } from './useWorkspaceFileChanges'
 import { useWorkspaceRequestExecution } from './useWorkspaceRequestExecution'
@@ -41,8 +42,6 @@ import { preparePresetRequest, useWorkspaceRequestSave } from './useWorkspaceReq
 import { createInitialPreset, createTab, restoreEditorTabs } from './workspaceEditorTabs'
 
 export type SessionWorkspace = Workspace & { loaded?: FolderWorkspace; editorPreferences?: EditorPreferences; editorPreferencesWarning?: string }
-type TreeFolder = { id: string; name: string; apiIds: string[] }
-type TreeCollection = TreeFolder & { folders: TreeFolder[] }
 
 function shiftTreeItem<T extends { id: string }>(items: T[], id: string, direction: -1 | 1) {
   const index = items.findIndex(item => item.id === id)
@@ -98,7 +97,6 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   const [saving, setSaving] = useState(false)
   const { confirmation, requestConfirmation, dismissConfirmation, restoreConfirmationFocus } = useWorkspaceConfirmation()
   const [editTarget, setEditTarget] = useState<CollectionDialogTarget | null>(null)
-  const [deleteTarget, setDeleteTarget] = useState<CollectionDeleteTarget | null>(null)
   const [tabs, setTabs] = useState(() => restoreEditorTabs(initialRequests, loaded, workspace.editorPreferences))
   const [activeId, setActiveId] = useState<string | null>(() => {
     const savedId = workspace.editorPreferences?.activeApiId
@@ -108,12 +106,6 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   useLayoutEffect(() => { latestTabs.current = tabs }, [tabs])
   const newValues = useRef(new Map<string, SharedApi['presets'][number]['values']>())
   const activeTab = tabs.find((tab) => tab.request.id === activeId)
-  const deleteRequests = deleteTarget ? requests.filter((request) => deleteTarget.kind === 'collection'
-    ? request.collectionId === deleteTarget.id : deleteTarget.kind === 'folder'
-      ? request.folderId === deleteTarget.id : request.id === deleteTarget.id) : []
-  const deleteRequestIds = new Set(deleteRequests.map((request) => request.id))
-  const deleteFolderCount = deleteTarget?.kind === 'collection' ? folders.filter((folder) => folder.collectionId === deleteTarget.id).length : 0
-  const affectedTabs = tabs.filter((tab) => deleteRequestIds.has(tab.request.id))
   function presetDirty(id: string, snapshot: WorkspaceSnapshot | undefined) {
     const doc = snapshot?.apis.find(item => item.id === id)
     if (!doc) { return false }
@@ -124,8 +116,6 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   // 화면은 공개된 snapshot으로 표시하고 비동기 파일 작업은 시작할 때 잡은 기준을 전달합니다.
   const isDirty = (tab: WorkspaceTab, snapshot: WorkspaceSnapshot | undefined) =>
     presetDirty(tab.request.id, snapshot) || JSON.stringify(tab.request) !== JSON.stringify(tab.saved)
-  const dirtyDeleteCount = affectedTabs.filter(tab => isDirty(tab, loaded?.snapshot)).length
-  const runningDeleteCount = affectedTabs.filter((tab) => tab.execution.status === 'running').length
   const getSnapshot = useCallback(() => snapshotRef.current, [])
 
   const handle = loaded?.connection.handle
@@ -179,6 +169,13 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     saving || applyingFiles || tabs.some((tab) => tab.execution.status === 'running'),
   )
   const editorPreferencesError = useWorkspaceEditorPreferences(handle, tabs, activeId, workspace.editorPreferencesWarning)
+  const { deleteTarget, impact, deleteDisabled, requestDelete, dismissDelete, deleteEntity } = useWorkspaceDelete({
+    fileWorkspace: Boolean(loaded), saving, treePending, requests, folders, tabs,
+    isDirty: tab => isDirty(tab, loaded?.snapshot),
+    persistTree,
+    removeSampleEntries,
+    setTreeError,
+  })
 
   function acceptWorkspaceSnapshot(snapshot: WorkspaceSnapshot, next: FolderWorkspace, base: WorkspaceSnapshot, updated: WorkspaceTab[]) {
     const remaining = new Set(updated.map(tab => tab.request.id))
@@ -451,26 +448,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     return null
   }
 
-  async function deleteEntity() {
-    if (!deleteTarget) { return }
-    if (loaded && runningDeleteCount) { return }
-    if (loaded) {
-      const message = await persistTree(items => {
-        if (deleteTarget.kind === 'collection') {
-          const index = items.findIndex(item => item.id === deleteTarget.id)
-          if (index >= 0) { items.splice(index, 1) }
-        } else if (deleteTarget.kind === 'folder') {
-          for (const item of items) { item.folders = item.folders.filter(folder => folder.id !== deleteTarget.id) }
-        } else {
-          for (const item of items) {
-            for (const parent of [item, ...item.folders]) { parent.apiIds = parent.apiIds.filter(id => id !== deleteTarget.id) }
-          }
-        }
-      }, deleteTarget.kind === 'api' ? { apiId: deleteTarget.id } : undefined)
-      if (message) { setTreeError(message) }
-      if (!message) { setDeleteTarget(null) }
-      return
-    }
+  function removeSampleEntries(target: CollectionDeleteTarget, deleteRequestIds: ReadonlySet<string>) {
     // 포함 API의 실행을 먼저 해제하여 삭제 이후 결과가 다시 생성되지 않게 합니다.
     deleteRequestIds.forEach(discardSampleExecution)
     setRequests((current) => current.filter((request) => !deleteRequestIds.has(request.id)))
@@ -479,13 +457,12 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     const remaining = tabs.filter((tab) => !deleteRequestIds.has(tab.request.id))
     setTabs(remaining)
     if (activeId && deleteRequestIds.has(activeId)) { setActiveId(remaining[0]?.request.id ?? null) }
-    if (deleteTarget.kind === 'collection') {
-      setCollections((current) => current.filter((item) => item.id !== deleteTarget.id))
-      setFolders((current) => current.filter((item) => item.collectionId !== deleteTarget.id))
-    } else if (deleteTarget.kind === 'folder') {
-      setFolders((current) => current.filter((item) => item.id !== deleteTarget.id))
+    if (target.kind === 'collection') {
+      setCollections((current) => current.filter((item) => item.id !== target.id))
+      setFolders((current) => current.filter((item) => item.collectionId !== target.id))
+    } else if (target.kind === 'folder') {
+      setFolders((current) => current.filter((item) => item.id !== target.id))
     }
-    setDeleteTarget(null)
   }
 
   function closeTab(id: string, trigger?: HTMLButtonElement, confirmed = false) {
@@ -705,7 +682,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
       <div className="workspace-body">
         <CollectionSidebar readOnly={saving || treePending || applyingFiles} collections={collections} folders={folders} requests={requests} selectedId={activeId ?? undefined} onSelect={openRequest} onEdit={beginEdit}
           onDuplicateApi={loaded ? request => beginEdit({ kind: 'api', collectionId: request.collectionId, folderId: request.folderId, copySource: request }) : undefined}
-          onDelete={(target) => { setTreeError(null); setDeleteTarget(target) }}
+          onDelete={requestDelete}
           onReorder={loaded ? (kind, id, direction) => {
             setTreeError(null)
             void persistTree(items => {
@@ -799,25 +776,16 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
           void persistTree().then(error => { if (error) { setTreeError(error) } })
         }}>저장 상태 확인</Button>}
       </div>}
-      <Dialog open={Boolean(deleteTarget)} onOpenChange={(open) => { if (!open && !saving) { setDeleteTarget(null) } }}>
-        <DialogContent className="collection-delete-dialog">
-          <DialogTitle>{deleteTarget?.name} 삭제</DialogTitle>
-          <DialogDescription>
-            {deleteTarget?.kind === 'api' ? '이 API를 삭제하시겠습니까?' : '이 항목과 포함된 폴더·API를 함께 삭제하시겠습니까?'} {loaded ? '삭제하면 작업 폴더에 바로 반영됩니다.' : '현재 메모리의 변경은 되돌릴 수 없습니다.'}
-          </DialogDescription>
-          <div className="delete-impact grid gap-2 text-sm">
-            {deleteTarget?.kind === 'collection' && <p>포함된 폴더 {deleteFolderCount}개</p>}
-            <p>삭제할 API {deleteRequests.length}개 · 닫힐 작업 탭 {affectedTabs.length}개</p>
-            {dirtyDeleteCount > 0 && <p className="delete-unsaved-warning text-warning">미저장 작업 {dirtyDeleteCount}개의 변경 사항이 사라집니다.</p>}
-            {runningDeleteCount > 0 && <p className="delete-running-warning text-warning">{loaded ? 'HTTP 실행이 끝난 뒤 삭제할 수 있습니다.' : `실행 중인 요청 ${runningDeleteCount}개를 중단합니다.`}</p>}
-            {treeError && <p className="collection-delete-error text-error" role="alert">{treeError}</p>}
-          </div>
-          <div className="collection-dialog-actions flex justify-end gap-2">
-            <Button variant="outline" autoFocus disabled={saving} onClick={() => setDeleteTarget(null)}>취소</Button>
-            <Button variant="destructive" disabled={saving || treePending || Boolean(loaded && runningDeleteCount)} onClick={() => { void deleteEntity() }}>삭제</Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <CollectionDeleteDialog
+        target={deleteTarget}
+        impact={impact}
+        fileWorkspace={Boolean(loaded)}
+        saving={saving}
+        deleteDisabled={deleteDisabled}
+        error={treeError}
+        onDismiss={dismissDelete}
+        onDelete={() => { void deleteEntity() }}
+      />
     </main>
   )
 }
