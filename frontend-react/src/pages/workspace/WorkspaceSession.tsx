@@ -29,6 +29,7 @@ import { CollectionDeleteDialog } from '@/features/collections/components/Collec
 import { ExternalFileChangeDialog } from '@/features/workspace/components/ExternalFileChangeDialog'
 import { WorkspaceConfirmationDialog } from './components/WorkspaceConfirmationDialog'
 import { WorkspaceHeader } from './components/WorkspaceHeader'
+import { WorkspacePanels } from './components/WorkspacePanels'
 import { WorkspaceToasts } from './components/WorkspaceToasts'
 import { useWorkspaceConfirmation } from './hooks/useWorkspaceConfirmation'
 import { useWorkspaceCollectionManagement } from './hooks/useWorkspaceCollectionManagement'
@@ -277,12 +278,12 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
         requestNotice={requestError && requestError.id === activeTab?.request.id ? requestError : null}
         onDismissRequestNotice={() => setRequestError(current => current === requestError ? null : current)}
       />}
-      <div className="workspace-body">
+      <WorkspacePanels sidebar={
         <CollectionSidebar readOnly={saving || treePending || applyingFiles} collections={collections} folders={folders} requests={requests} selectedId={activeId ?? undefined} onSelect={request => openRequest(request, presetsByApi, defaultPresets)} onEdit={beginEdit}
           onDuplicateApi={loaded ? request => beginEdit({ kind: 'api', collectionId: request.collectionId, folderId: request.folderId, copySource: request }) : undefined}
           onDelete={requestDelete}
           onReorder={loaded ? reorderEntity : undefined} />
-        <Separator orientation="vertical" className="workspace-sidebar-divider" />
+      }>
         <Tabs className="workspace-main" value={activeId ?? ''} onValueChange={setActiveId}>
           <div className="workspace-tab-bar">
             <WorkspaceTabs tabs={tabs} onClose={(id, trigger) => closeTab({
@@ -342,7 +343,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
             </Empty>
           )}
         </Tabs>
-      </div>
+      </WorkspacePanels>
       {visible && remoteChangesOpen && handle && <RemoteChangesDialog handle={handle} onApply={applyRemoteChanges}
         onClose={() => { setRemoteChangesOpen(false) }} />}
       {visible && gitLocalReviewOpen && handle && <GitLocalReviewDialog handle={handle} trigger={gitLocalReviewTrigger}
