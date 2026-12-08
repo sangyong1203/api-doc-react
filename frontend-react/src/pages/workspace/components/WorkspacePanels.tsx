@@ -1,18 +1,28 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode } from 'react'
+import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode, RefObject } from 'react'
 
-const MIN_SIDEBAR_WIDTH = 180
-const MAX_SIDEBAR_WIDTH = 480
-const MIN_EDITOR_WIDTH = 480
-const DIVIDER_WIDTH = 9
 const KEYBOARD_STEP = 16
 
-export function WorkspacePanels({ sidebar, children }: { sidebar: ReactNode; children: ReactNode }) {
-  const sidebarId = useId()
+const panelLayouts = {
+  sidebar: { root: 'workspace-body', pane: 'workspace-sidebar-pane', divider: 'workspace-sidebar-divider',
+    dividerWidth: 9, label: '컬렉션 패널 너비', minPrimary: 180, maxPrimary: 480, minSecondary: 480 },
+  request: { root: 'request-response-layout', pane: 'request-editor-pane', divider: 'request-response-divider',
+    dividerWidth: 14, label: 'API 편집 영역 너비', minPrimary: 420, maxPrimary: Infinity, minSecondary: 260 },
+}
+
+type WorkspacePanelsProps = {
+  primary: ReactNode
+  children: ReactNode
+  layout?: keyof typeof panelLayouts
+  preferredWidthRef?: RefObject<number | null>
+}
+
+export function WorkspacePanels({ primary, children, layout = 'sidebar', preferredWidthRef }: WorkspacePanelsProps) {
+  const primaryId = useId()
   const panelsRef = useRef<HTMLDivElement>(null)
   const drag = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null)
   const [availableWidth, setAvailableWidth] = useState<number | null>(null)
-  const [preferredWidth, setPreferredWidth] = useState<number | null>(null)
+  const [preferredWidth, setPreferredWidth] = useState(() => preferredWidthRef?.current ?? null)
 
   useEffect(() => {
     const panels = panelsRef.current
@@ -25,25 +35,38 @@ export function WorkspacePanels({ sidebar, children }: { sidebar: ReactNode; chi
     return () => observer.disconnect()
   }, [])
 
-  const maxWidth = availableWidth === null ? MAX_SIDEBAR_WIDTH
-    : Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, availableWidth - MIN_EDITOR_WIDTH - DIVIDER_WIDTH))
-  const defaultWidth = availableWidth !== null && availableWidth <= 1000 ? 240 : 280
-  const clampWidth = (width: number) => Math.min(maxWidth, Math.max(MIN_SIDEBAR_WIDTH, width))
-  const sidebarWidth = clampWidth(preferredWidth ?? defaultWidth)
-  const style = availableWidth === null ? undefined : { '--workspace-sidebar-width': `${sidebarWidth}px` } as CSSProperties
+  const { root, pane, divider, dividerWidth, label, minPrimary, maxPrimary, minSecondary } = panelLayouts[layout]
+  const contentWidth = availableWidth === null ? null : availableWidth - dividerWidth
+  const maxWidth = contentWidth === null ? Math.max(minPrimary, Math.min(maxPrimary, 650))
+    : Math.max(minPrimary, Math.min(maxPrimary, contentWidth - minSecondary))
+  const defaultWidth = layout === 'sidebar' ? (availableWidth !== null && availableWidth <= 1000 ? 240 : 280)
+    : Math.floor((contentWidth ?? 920) * 0.7)
+  const clampWidth = (width: number) => Math.min(maxWidth, Math.max(minPrimary, width))
+  const primaryWidth = clampWidth(preferredWidth ?? defaultWidth)
+  const stacked = layout === 'request' && contentWidth !== null && contentWidth < minPrimary + minSecondary
+  const style = {
+    '--workspace-divider-width': `${dividerWidth}px`,
+    '--workspace-primary-width': availableWidth === null ? undefined : `${primaryWidth}px`,
+  } as CSSProperties
+
+  function changeWidth(width: number) {
+    const nextWidth = clampWidth(width)
+    setPreferredWidth(nextWidth)
+    if (preferredWidthRef) { preferredWidthRef.current = nextWidth }
+  }
 
   function startDrag(event: PointerEvent<HTMLDivElement>) {
     if (!event.isPrimary || event.button !== 0) { return }
     event.preventDefault()
     event.currentTarget.focus()
     event.currentTarget.setPointerCapture(event.pointerId)
-    drag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: sidebarWidth }
+    drag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: primaryWidth }
   }
 
   function moveDivider(event: PointerEvent<HTMLDivElement>) {
     const active = drag.current
     if (!active || active.pointerId !== event.pointerId) { return }
-    setPreferredWidth(clampWidth(active.startWidth + event.clientX - active.startX))
+    changeWidth(active.startWidth + event.clientX - active.startX)
   }
 
   function finishDrag(event: PointerEvent<HTMLDivElement>) {
@@ -52,22 +75,22 @@ export function WorkspacePanels({ sidebar, children }: { sidebar: ReactNode; chi
 
   function resizeWithKeyboard(event: KeyboardEvent<HTMLDivElement>) {
     switch (event.key) {
-      case 'ArrowLeft': setPreferredWidth(clampWidth(sidebarWidth - KEYBOARD_STEP)); break
-      case 'ArrowRight': setPreferredWidth(clampWidth(sidebarWidth + KEYBOARD_STEP)); break
-      case 'Home': setPreferredWidth(MIN_SIDEBAR_WIDTH); break
-      case 'End': setPreferredWidth(maxWidth); break
+      case 'ArrowLeft': changeWidth(primaryWidth - KEYBOARD_STEP); break
+      case 'ArrowRight': changeWidth(primaryWidth + KEYBOARD_STEP); break
+      case 'Home': changeWidth(minPrimary); break
+      case 'End': changeWidth(maxWidth); break
       default: return
     }
     event.preventDefault()
   }
 
   return (
-    <div ref={panelsRef} className="workspace-body" style={style}>
-      <div id={sidebarId} className="workspace-sidebar-pane">{sidebar}</div>
-      <div className="workspace-sidebar-divider" role="separator" tabIndex={0}
-        aria-label="컬렉션 패널 너비" aria-orientation="vertical" aria-controls={sidebarId}
-        aria-valuemin={MIN_SIDEBAR_WIDTH} aria-valuemax={maxWidth} aria-valuenow={sidebarWidth}
-        aria-valuetext={`${sidebarWidth} 픽셀`}
+    <div ref={panelsRef} className={root} style={style} data-stacked={stacked || undefined}>
+      <div id={primaryId} className={pane}>{primary}</div>
+      <div className={`workspace-panel-divider ${divider}`} role="separator" tabIndex={0}
+        aria-label={label} aria-orientation="vertical" aria-controls={primaryId}
+        aria-valuemin={minPrimary} aria-valuemax={maxWidth} aria-valuenow={primaryWidth}
+        aria-valuetext={`${primaryWidth} 픽셀`}
         onPointerDown={startDrag} onPointerMove={moveDivider}
         onPointerUp={finishDrag} onLostPointerCapture={finishDrag} onKeyDown={resizeWithKeyboard} />
       {children}

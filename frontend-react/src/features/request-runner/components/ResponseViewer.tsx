@@ -247,7 +247,7 @@ export function ResponseViewer({ execution, requestSnapshot, live, workspaceHand
                     </EmptyTitle>
                     <EmptyDescription>
                       {execution.status === 'running' ? (live ? '서버 응답을 기다리고 있습니다.' : '취소 버튼으로 샘플 실행을 중단할 수 있습니다.')
-                        : live ? '실행을 눌러 서버의 응답을 확인하세요.' : '샘플 실행을 누르면 예시 응답을 표시합니다.'}
+                        : live ? '실행을 눌러 서버의 응답을 확인하세요.' : '샘플 실행으로 응답을 확인하세요.'}
                     </EmptyDescription>
                   </EmptyHeader>
                 </Empty>

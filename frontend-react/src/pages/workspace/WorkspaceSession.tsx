@@ -68,6 +68,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
   const [gitLocalReviewOpen, setGitLocalReviewOpen] = useState(false)
   const [gitAuthOpen, setGitAuthOpen] = useState(false)
   const gitLocalReviewTrigger = useRef<HTMLButtonElement>(null)
+  const requestEditorWidth = useRef<number | null>(null)
   const [collections, setCollections] = useState(loaded?.collections ?? (showSampleData ? SAMPLE_COLLECTIONS : []))
   const [folders, setFolders] = useState(loaded?.folders ?? (showSampleData ? SAMPLE_FOLDERS : []))
   const [requests, setRequests] = useState(initialRequests)
@@ -278,7 +279,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
         requestNotice={requestError && requestError.id === activeTab?.request.id ? requestError : null}
         onDismissRequestNotice={() => setRequestError(current => current === requestError ? null : current)}
       />}
-      <WorkspacePanels sidebar={
+      <WorkspacePanels primary={
         <CollectionSidebar readOnly={saving || treePending || applyingFiles} collections={collections} folders={folders} requests={requests} selectedId={activeId ?? undefined} onSelect={request => openRequest(request, presetsByApi, defaultPresets)} onEdit={beginEdit}
           onDuplicateApi={loaded ? request => beginEdit({ kind: 'api', collectionId: request.collectionId, folderId: request.folderId, copySource: request }) : undefined}
           onDelete={requestDelete}
@@ -311,7 +312,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
                 onRun={() => { void runRequest(activeTab.request) }}
                 onCancel={() => { void cancelRequest(activeTab.request.id) }}
               />
-              <div className="request-response-layout">
+              <WorkspacePanels layout="request" preferredWidthRef={requestEditorWidth} primary={
                 <RequestEditor
                   environment={activeEnvironment}
                   lookupSecret={lookupSecret}
@@ -325,8 +326,9 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
                   request={activeTab.request}
                   onChange={(request) => { setRequestError(null); updateTab(request.id, (tab) => ({ ...tab, request })) }}
                 />
+              }>
                 <ResponseViewer execution={activeTab.execution} requestSnapshot={activeTab.requestSnapshot} live={Boolean(loaded)} workspaceHandle={loaded?.connection.handle} />
-              </div>
+              </WorkspacePanels>
               {documentOpen && <ApiDocumentationDialog request={activeTab.request}
                 onClose={() => setDocumentOpen(false)} /> }
               {historyOpen && <ApiSaveHistoryDialog apiName={activeTab.request.name}
