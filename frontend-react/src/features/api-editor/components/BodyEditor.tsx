@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useId, useState } from 'react'
 import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react'
 import { MultipartEditor } from './MultipartEditor'
 import { Button } from '@/components/ui/button'
@@ -23,6 +23,7 @@ const BODY_FORMAT_OPTIONS = {
 type Props = { request: SampleRequest; onChange: (request: SampleRequest) => void; schemaOnly?: boolean; hideToolbar?: boolean }
 
 export function BodyEditor({ request, onChange, schemaOnly = false, hideToolbar = false }: Props) {
+  const formatId = useId()
   const format = schemaOnly ? 'json' : request.bodyFormat ?? 'json'
   const formFieldKey = format === 'urlencoded' ? 'urlencodedFields' : 'multipartFields'
   const [error, setError] = useState('')
@@ -105,21 +106,26 @@ export function BodyEditor({ request, onChange, schemaOnly = false, hideToolbar 
   if (root && rootContainer) { visit(root.id, 0) } else { visit(null, 0) }
 
   return <ViewTabs variant="button" className={`body-editor flex min-h-0 flex-1 flex-col gap-2 ${hideToolbar ? '[&>.view-tabs-heading]:hidden' : ''}`} value={view} onValueChange={(next) => changeView(next as 'fields' | 'json')}
-    label="본문 편집 방식" items={!schemaOnly && format === 'json' ? [{ value: 'fields', label: '필드 편집' }, { value: 'json', label: 'JSON' }] : []}
+    label="본문 편집 방식" items={!schemaOnly && format === 'json' ? [{ value: 'fields', label: '필드 편집' }, { value: 'json', label: 'JSON 편집' }] : []}
     toolbar={hideToolbar ? undefined : <>
-        {!schemaOnly && <Select value={format} onValueChange={(value) => { setError(''); onChange({ ...request, bodyFormat: value as RequestBodyFormat }) }}>
-          <SelectTrigger className="body-format-select w-40" aria-label="본문 형식"><SelectValue>{BODY_FORMAT_OPTIONS[format].label}</SelectValue></SelectTrigger>
-          <SelectContent>
-            {Object.entries(BODY_FORMAT_OPTIONS).map(([value, { label, description }]) => (
-              <SelectItem key={value} value={value} textValue={label}>
-                <span className="body-format-option grid gap-0.5">
-                  <span className="body-format-option-label">{label}</span>
-                  <span className="body-format-option-description break-all text-xs text-muted-foreground">{description}</span>
-                </span>
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>}
+        {!schemaOnly && (
+          <div className="body-format-control flex items-center gap-2">
+            <label className="body-format-label shrink-0 text-sm font-medium text-muted-foreground" htmlFor={formatId}>본문 형식</label>
+            <Select value={format} onValueChange={(value) => { setError(''); onChange({ ...request, bodyFormat: value as RequestBodyFormat }) }}>
+              <SelectTrigger id={formatId} className="body-format-select w-40"><SelectValue>{BODY_FORMAT_OPTIONS[format].label}</SelectValue></SelectTrigger>
+              <SelectContent>
+                {Object.entries(BODY_FORMAT_OPTIONS).map(([value, { label, description }]) => (
+                  <SelectItem key={value} value={value} textValue={label}>
+                    <span className="body-format-option grid gap-0.5">
+                      <span className="body-format-option-label">{label}</span>
+                      <span className="body-format-option-description break-all text-xs text-muted-foreground">{description}</span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
         {format === 'multipart' || format === 'urlencoded'
           ? <Button className="body-add-field" variant="ghost" size="sm" onClick={() => onChange({ ...request, [formFieldKey]: [...request[formFieldKey] ?? [], { id: crypto.randomUUID(), name: '', enabled: true, value: '' }] })}><Plus />필드 추가</Button>
           : format === 'json' && view === 'fields' && root && rootContainer && <Button className="body-add-field" variant="ghost" size="sm" onClick={() => add(root)}><Plus />{root.type === 'array' ? '항목 추가' : '필드 추가'}</Button>}
