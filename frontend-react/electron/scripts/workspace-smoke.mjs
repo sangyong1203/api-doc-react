@@ -101,7 +101,7 @@ try {
   await main.evaluate(`(()=>{
     const {app}=process.mainModule.require('electron')
     const path=process.mainModule.require('node:path')
-    const Service=process.mainModule.require(path.join(app.getAppPath(),'dist-electron','electron','workspace-service.cjs')).WorkspaceService
+    const Service=process.mainModule.require(path.join(app.getAppPath(),'dist-electron','electron','workspace','workspace-service.cjs')).WorkspaceService
     workspaceSmoke.remotePreviewService=Service.prototype
     workspaceSmoke.originalPreview=Service.prototype.previewRemote
     workspaceSmoke.originalApply=Service.prototype.applyRemote
@@ -429,7 +429,7 @@ try {
   await main.evaluate(`(()=>{
     const path=process.mainModule.require('node:path')
     const {app}=process.mainModule.require('electron')
-    const proto=process.mainModule.require(path.join(app.getAppPath(),'dist-electron','electron','workspace-service.cjs')).WorkspaceService.prototype
+    const proto=process.mainModule.require(path.join(app.getAppPath(),'dist-electron','electron','workspace','workspace-service.cjs')).WorkspaceService.prototype
     workspaceSmoke.pushTest={proto,review:proto.reviewGitPush,push:proto.pushGitChanges,requests:[]}
     const reviewed=${JSON.stringify(pushReview)}
     proto.reviewGitPush=async function(owner,input){await this.snapshot(owner,input);return reviewed}

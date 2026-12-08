@@ -4,7 +4,7 @@ import { lstat, mkdtemp, open, readFile, rename, rm, writeFile } from 'node:fs/p
 import { devNull, tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import type { GitLocalDiff, GitLocalReview, RemoteWorkspacePreview, WorkspaceCommit, WorkspaceSnapshot } from '../src/types/desktopData.js'
+import type { GitLocalDiff, GitLocalReview, RemoteWorkspacePreview, WorkspaceCommit, WorkspaceSnapshot } from '../../src/types/desktopData.js'
 import { validateWorkspaceBundle, WorkspaceError, WORKSPACE_LIMITS } from './workspace-format.cjs'
 import { stableJson } from './workspace-write-files.cjs'
 

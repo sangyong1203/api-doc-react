@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import ts from 'typescript'
 import { createRequire } from 'node:module'
-const { validateApiEdit } = createRequire(import.meta.url)('../../../dist-electron/electron/workspace-format.cjs')
+const { validateApiEdit } = createRequire(import.meta.url)('../../../dist-electron/electron/workspace/workspace-format.cjs')
 
 const source = readFileSync(new URL('./storageModel.ts', import.meta.url), 'utf8')
 const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText

@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { Buffer } from 'node:buffer'
 
-const { executeHttp } = createRequire(import.meta.url)('../dist-electron/electron/http-execution.cjs')
+const { executeHttp } = createRequire(import.meta.url)('../../dist-electron/electron/request-runner/http-execution.cjs')
 
 test('교차 출처 리다이렉트와 쿠키 자동 재전송을 막는다', async t => {
   const received = []

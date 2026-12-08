@@ -12,7 +12,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 
 const require = createRequire(import.meta.url)
-const compiled = path.resolve('dist-electron/electron')
+const compiled = path.resolve('dist-electron/electron/personal-data')
 const schemaModule = require(path.join(compiled, 'personal-database-schema.cjs'))
 const { openPersonalDatabaseConnection, PERSONAL_SCHEMA } = schemaModule
 const backupModule = require(path.join(compiled, 'personal-database-backup.cjs'))

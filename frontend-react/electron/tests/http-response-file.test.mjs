@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
-const { responseFilename, writeResponseFile } = createRequire(import.meta.url)('../dist-electron/electron/http-response-file.cjs')
+const { responseFilename, writeResponseFile } = createRequire(import.meta.url)('../../dist-electron/electron/request-runner/http-response-file.cjs')
 
 test('서버 파일명을 해석하고 경로와 예약 이름을 제거한다', () => {
   assert.equal(responseFilename("attachment; filename=old.bin; filename*=UTF-8''%ED%95%9C%EA%B8%80.bin"), '한글.bin')

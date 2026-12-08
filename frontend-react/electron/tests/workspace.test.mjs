@@ -11,10 +11,10 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
 const require = createRequire(import.meta.url)
-const { validateWorkspaceBundle, WORKSPACE_LIMITS } = require('../dist-electron/electron/workspace-format.cjs')
-const { selectWorkspaceRoot, createWorkspaceFiles, readWorkspaceSnapshot } = require('../dist-electron/electron/workspace-files.cjs')
-const { WorkspaceService, workspaceResult } = require('../dist-electron/electron/workspace-service.cjs')
-const { openPersonalDatabase } = require('../dist-electron/electron/personal-database.cjs')
+const { validateWorkspaceBundle, WORKSPACE_LIMITS } = require('../../dist-electron/electron/workspace/workspace-format.cjs')
+const { selectWorkspaceRoot, createWorkspaceFiles, readWorkspaceSnapshot } = require('../../dist-electron/electron/workspace/workspace-files.cjs')
+const { WorkspaceService, workspaceResult } = require('../../dist-electron/electron/workspace/workspace-service.cjs')
+const { openPersonalDatabase } = require('../../dist-electron/electron/personal-data/personal-database.cjs')
 const samples = JSON.parse(readFileSync('../doc/storage-v1.samples.json', 'utf8'))
 const code = expected => error => { assert.equal(error.code, expected); return true }
 function edit(files, edits = []) {
@@ -218,7 +218,7 @@ async function saveFixture(t, historyFailure = false) {
   const f = await fixture(t)
   const database = await openPersonalDatabase({ userData: path.join(f.directory, 'save-profile'), appVersion: '0.1.0' })
   t.after(() => database.close())
-  const { WorkspaceWriter } = require('../dist-electron/electron/workspace-writer.cjs')
+  const { WorkspaceWriter } = require('../../dist-electron/electron/workspace/workspace-writer.cjs')
   const writer = await WorkspaceWriter.open(path.join(f.directory, 'save-profile'))
   const supplied = historyFailure ? { ...database, personal: { ...database.personal, recordHistory: async () => { throw Error('private database failure') } } } : database
   const owner = { windowId: 91, frame: {} }

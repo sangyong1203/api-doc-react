@@ -1,7 +1,7 @@
 import { constants } from 'node:fs'
 import { copyFile, lstat, mkdtemp, rename, rmdir, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { WorkspaceError } from './workspace-format.cjs'
+import { WorkspaceError } from '../workspace/workspace-format.cjs'
 
 /** 서버가 제안한 이름을 플랫폼 공통으로 사용할 수 있는 단일 파일명으로 제한합니다. */
 export function responseFilename(disposition?: string): string {

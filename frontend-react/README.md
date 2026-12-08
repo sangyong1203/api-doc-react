@@ -81,7 +81,7 @@ $env:APIDOC_TEST_USER_DATA_DIR = Join-Path $env:TEMP 'apidoc-desktop-smoke-profi
 
 # 다른 PowerShell의 frontend-react에서 실행
 $env:APIDOC_TEST_USER_DATA_DIR = Join-Path $env:TEMP 'apidoc-desktop-smoke-profile'
-node electron/smoke.mjs
+node electron/scripts/smoke.mjs
 ```
 
 앱 화면·내장 버전·Renderer 권한 격리·CSP·미저장 종료 취소/확인·숨겨진 작업 공간·편집 폼·중복 실행을 확인합니다. 네이티브 확인창의 선택 응답만 테스트에서 대체하며 실제 Windows 확인창의 표시·포커스·Escape 동작은 별도 화면 검증 대상입니다. 테스트용 디버거 옵션은 일상 실행 명령에는 사용하지 않습니다.
@@ -110,7 +110,7 @@ npm.cmd run desktop:sqlite-test:packaged
 
 ```sh
 npm run desktop:build
-node --test electron/personal-database-maintenance.test.mjs electron/personal-data.test.mjs electron/personal-database.test.mjs electron/ipc-security.test.mjs
+node --test electron/tests/personal-database-maintenance.test.mjs electron/tests/personal-data.test.mjs electron/tests/personal-database.test.mjs electron/tests/ipc-security.test.mjs
 ```
 
 임시 SQLite DB와 실제 Worker를 사용해 스키마·기존 DB 보존·개인 DTO 검증·설정/초안의 revision 충돌·폴더/공간/세션 분리·이력 중복 방지/페이지 조회/보관·시계 역행·Worker 종료 오류를 확인합니다. 초안 합계 128 MiB 경계는 실제 DB에 적재해 검사하고, 이력 전역 512 MiB 정리는 메타데이터 계산으로 검사합니다. 테스트가 만든 임시 DB는 종료 시 정리합니다.

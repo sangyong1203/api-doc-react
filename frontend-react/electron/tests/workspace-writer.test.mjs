@@ -11,12 +11,12 @@ import { once } from 'node:events'
 import { promisify } from 'node:util'
 
 const require = createRequire(import.meta.url)
-const { WorkspaceWriter } = require('../dist-electron/electron/workspace-writer.cjs')
-const { WorkspaceService } = require('../dist-electron/electron/workspace-service.cjs')
-const { openPersonalDatabase } = require('../dist-electron/electron/personal-database.cjs')
-const { selectWorkspaceRoot, createWorkspaceFiles, readWorkspaceSnapshot } = require('../dist-electron/electron/workspace-files.cjs')
-const { contentHash, stableJson, serializeWorkspaceDocument } = require('../dist-electron/electron/workspace-write-files.cjs')
-const { WorkspaceWriteJournal, JOURNAL_LIMITS } = require('../dist-electron/electron/workspace-write-journal.cjs')
+const { WorkspaceWriter } = require('../../dist-electron/electron/workspace/workspace-writer.cjs')
+const { WorkspaceService } = require('../../dist-electron/electron/workspace/workspace-service.cjs')
+const { openPersonalDatabase } = require('../../dist-electron/electron/personal-data/personal-database.cjs')
+const { selectWorkspaceRoot, createWorkspaceFiles, readWorkspaceSnapshot } = require('../../dist-electron/electron/workspace/workspace-files.cjs')
+const { contentHash, stableJson, serializeWorkspaceDocument } = require('../../dist-electron/electron/workspace/workspace-write-files.cjs')
+const { WorkspaceWriteJournal, JOURNAL_LIMITS } = require('../../dist-electron/electron/workspace/workspace-write-journal.cjs')
 const expectCode = expected => error => { assert.equal(error.code, expected); return true }
 
 async function fixture(t) {
@@ -64,7 +64,7 @@ async function crash(f, request, point, recovery) {
       else { await writer.commit(input.scope, input.request); }
     }).catch(error => { console.error(error); process.exitCode = 1; });
   `
-  const child = spawn(process.execPath, ['-e', script, path.resolve('dist-electron/electron/workspace-writer.cjs'), JSON.stringify({ scope: f.scope, userData: f.userData, request, point, recovery })], { stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn(process.execPath, ['-e', script, path.resolve('dist-electron/electron/workspace/workspace-writer.cjs'), JSON.stringify({ scope: f.scope, userData: f.userData, request, point, recovery })], { stdio: ['ignore', 'pipe', 'pipe'] })
   let stderr = ''
   child.stderr.on('data', data => { stderr += data })
   const [code, signal] = await once(child, 'exit')

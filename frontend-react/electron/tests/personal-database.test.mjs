@@ -10,9 +10,9 @@ import { Worker } from 'node:worker_threads'
 import { once } from 'node:events'
 
 const require = createRequire(import.meta.url)
-const { openPersonalDatabaseConnection, PERSONAL_MIGRATION_CHECKSUM, PERSONAL_APPLICATION_ID } = require('../dist-electron/electron/personal-database-schema.cjs')
-const { openPersonalDatabase } = require('../dist-electron/electron/personal-database.cjs')
-const { workspaceResult } = require('../dist-electron/electron/workspace-service.cjs')
+const { openPersonalDatabaseConnection, PERSONAL_MIGRATION_CHECKSUM, PERSONAL_APPLICATION_ID } = require('../../dist-electron/electron/personal-data/personal-database-schema.cjs')
+const { openPersonalDatabase } = require('../../dist-electron/electron/personal-data/personal-database.cjs')
+const { workspaceResult } = require('../../dist-electron/electron/workspace/workspace-service.cjs')
 const time = '2026-11-22T00:00:00.000Z'
 const json = '{"payloadVersion":1}'
 const jsonBytes = Buffer.byteLength(json)
@@ -206,7 +206,7 @@ test('Worker 시작 실패는 경로·SQL을 노출하지 않고 호출자에게
 
 test('Worker는 SQL·임의 키 작업 메시지를 거부하고 연결을 닫는다', async (t) => {
   const { directory } = fixture(t)
-  const worker = new Worker(path.resolve('dist-electron/electron/personal-database-worker.cjs'), { workerData: { userData: directory, appVersion: '0.1.0' } })
+  const worker = new Worker(path.resolve('dist-electron/electron/personal-data/personal-database-worker.cjs'), { workerData: { userData: directory, appVersion: '0.1.0' } })
   const exit = once(worker, 'exit')
   const [ready] = await once(worker, 'message')
   assert.equal(ready.kind, 'ready')

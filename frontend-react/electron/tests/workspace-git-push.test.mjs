@@ -12,8 +12,8 @@ import { promisify } from 'node:util'
 
 const run = promisify(execFile)
 const require = createRequire(import.meta.url)
-const { fetchRemoteWorkspace, prepareGitPush } = require('../dist-electron/electron/workspace-git.cjs')
-const { WorkspaceGitAuth } = require('../dist-electron/electron/workspace-git-auth.cjs')
+const { fetchRemoteWorkspace, prepareGitPush } = require('../../dist-electron/electron/workspace/workspace-git.cjs')
+const { WorkspaceGitAuth } = require('../../dist-electron/electron/workspace/workspace-git-auth.cjs')
 
 function testCipher() {
   const key = randomBytes(32)
@@ -72,7 +72,7 @@ test('HTTPS Git 연동은 인증 범위를 제한하고 확인된 공유 커밋�
   let server
   try {
     await Promise.all([mkdir(local), mkdir(bin)])
-    const samples = JSON.parse(await readFile(new URL('../../doc/storage-v1.samples.json', import.meta.url), 'utf8'))
+    const samples = JSON.parse(await readFile(new URL('../../../doc/storage-v1.samples.json', import.meta.url), 'utf8'))
     const files = samples.valid.find(item => item.name === 'main').files
     for (const [name, data] of Object.entries(files)) {
       const file = path.join(local, name)

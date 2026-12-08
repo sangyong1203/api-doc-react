@@ -8,10 +8,10 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 
 const require = createRequire(import.meta.url)
-const { openPersonalDatabase } = require('../dist-electron/electron/personal-database.cjs')
-const { WorkspaceService } = require('../dist-electron/electron/workspace-service.cjs')
+const { openPersonalDatabase } = require('../../dist-electron/electron/personal-data/personal-database.cjs')
+const { WorkspaceService } = require('../../dist-electron/electron/workspace/workspace-service.cjs')
 const baseline = JSON.parse(await readFile(new URL('personal-storage-v1.fixture.json', import.meta.url), 'utf8'))
-const samples = JSON.parse(await readFile(new URL('../../doc/storage-v1.samples.json', import.meta.url), 'utf8'))
+const samples = JSON.parse(await readFile(new URL('../../../doc/storage-v1.samples.json', import.meta.url), 'utf8'))
 const files = samples.valid.find(sample => sample.name === 'main').files
 
 test(`이전 저장 데이터 호환성 — ${baseline.source}`, async t => {

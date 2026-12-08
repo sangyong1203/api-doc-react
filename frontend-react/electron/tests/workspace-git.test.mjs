@@ -9,13 +9,13 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 
 const require = createRequire(import.meta.url)
-const { commitGitSelection, compareRemoteWorkspace, readGitDiff, reviewGitChanges } = require('../dist-electron/electron/workspace-git.cjs')
-const { selectWorkspaceRoot, readWorkspaceSnapshot } = require('../dist-electron/electron/workspace-files.cjs')
-const { WorkspaceService } = require('../dist-electron/electron/workspace-service.cjs')
-const { WorkspaceWriter } = require('../dist-electron/electron/workspace-writer.cjs')
-const { openPersonalDatabase } = require('../dist-electron/electron/personal-database.cjs')
-const { managedApi } = require('../dist-electron/src/types/desktopData.js')
-const samples = JSON.parse(await readFile(new URL('../../doc/storage-v1.samples.json', import.meta.url), 'utf8'))
+const { commitGitSelection, compareRemoteWorkspace, readGitDiff, reviewGitChanges } = require('../../dist-electron/electron/workspace/workspace-git.cjs')
+const { selectWorkspaceRoot, readWorkspaceSnapshot } = require('../../dist-electron/electron/workspace/workspace-files.cjs')
+const { WorkspaceService } = require('../../dist-electron/electron/workspace/workspace-service.cjs')
+const { WorkspaceWriter } = require('../../dist-electron/electron/workspace/workspace-writer.cjs')
+const { openPersonalDatabase } = require('../../dist-electron/electron/personal-data/personal-database.cjs')
+const { managedApi } = require('../../dist-electron/src/types/desktopData.js')
+const samples = JSON.parse(await readFile(new URL('../../../doc/storage-v1.samples.json', import.meta.url), 'utf8'))
 const encode = files => Object.fromEntries(Object.entries(files).map(([key, value]) => [key, JSON.stringify(value)]))
 
 test('로컬 변경 검토는 공유 파일만 반환하고 기존 스테이징과 작업 폴더를 유지한다', async () => {

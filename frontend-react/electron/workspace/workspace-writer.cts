@@ -1,5 +1,5 @@
-import type { ContentHash, DesktopErrorCode, DocumentKind, WorkspaceCommit } from '../src/types/desktopData.js'
-import { object, text, uuid } from './personal-data-validation.cjs'
+import type { ContentHash, DesktopErrorCode, DocumentKind, WorkspaceCommit } from '../../src/types/desktopData.js'
+import { object, text, uuid } from '../personal-data/personal-data-validation.cjs'
 import { readWorkspaceFiles, readWorkspaceSnapshot } from './workspace-files.cjs'
 import { validateWorkspaceBundle, WORKSPACE_LIMITS, WorkspaceError } from './workspace-format.cjs'
 import { cleanupWriteTemporary, contentHash, replaceWorkspaceFile, serializeWorkspaceDocument, stableJson } from './workspace-write-files.cjs'

@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["electron/*.cts", "src/types/desktop.ts"]
+  "include": ["electron/**/*.cts", "src/types/desktop.ts"]
 }

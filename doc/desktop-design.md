@@ -22,6 +22,7 @@
 - 개인 DB에는 Electron 내장 `node:sqlite`를 사용한다. 외부 SQLite 네이티브 모듈을 추가하지 않으므로 해당 모듈의 ABI 재빌드가 필요하지 않다.
 - Node 24 공식 문서에서 `node:sqlite`는 Stability 1.2(Release candidate)다. 필요한 API가 선택한 Electron에 포함돼 있는지 실제 런타임과 설치본에서 검증한다.
 - 패키징은 Electron Forge 8.0.1을 사용한다. `frontend-react/electron/`에 Main·Preload를 두며 TypeScript로 CJS를 출력해 sandboxed Preload에 연결한다. React는 기존 Vite로 빌드한다.
+- Electron 진입점은 루트의 `main.cts`·`preload.cts`에 둔다. 작업 공간·Git은 `workspace/`, 개인 SQLite 저장소는 `personal-data/`, HTTP 실행·응답 파일 저장은 `request-runner/`에서 관리한다. 실행 스크립트는 `scripts/`, 테스트·픽스처는 `tests/`, 컴파일되는 SQLite 검사 진입점과 Worker는 `sqlite-probe/`에 둔다.
 
 ## 3. 데이터 소유권
 

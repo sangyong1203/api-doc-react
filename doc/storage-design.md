@@ -227,7 +227,7 @@ Main 전용 `WorkspaceWriter`는 파일 결과만 반환한다. 기존 API 편�
 | [storage-v1.samples.json](storage-v1.samples.json) | 정상 파일 묶음과 오류 재현용 편집 목록. `files`의 키는 실제 저장할 상대 JSON 경로이며 값은 해당 문서 |
 | [validate-storage.mjs](validate-storage.mjs) | 스키마 검사, 파일명·ID·참조·중첩 구조·모든 세트의 리터럴 값 검증 및 샘플 실행 |
 
-프로젝트 루트에서 실행한다. 이 문서용 검증 도구는 기존 `frontend-react/node_modules`의 Ajv 6.15.0을 사용한다. 미설치 환경에서는 프로젝트의 기존 `npm ci` 절차가 선행되어야 한다. 앱 런타임은 Ajv에 의존하지 않고 [공유 파일 검증기](../frontend-react/electron/workspace-format.cts)와 기존 개인 DTO의 공통 명세·세트 검증을 재사용한다. 정상 7개·오류 48개 샘플을 두 검증 경로에서 확인한다.
+프로젝트 루트에서 실행한다. 이 문서용 검증 도구는 기존 `frontend-react/node_modules`의 Ajv 6.15.0을 사용한다. 미설치 환경에서는 프로젝트의 기존 `npm ci` 절차가 선행되어야 한다. 앱 런타임은 Ajv에 의존하지 않고 [공유 파일 검증기](../frontend-react/electron/workspace/workspace-format.cts)와 기존 개인 DTO의 공통 명세·세트 검증을 재사용한다. 정상 7개·오류 48개 샘플을 두 검증 경로에서 확인한다.
 
 ```powershell
 node doc/validate-storage.mjs

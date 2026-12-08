@@ -7,14 +7,14 @@
 상태: **완료**
 
 - 현재: 공유 JSON은 스키마 필드 순서·UUID 키 정렬·UTF-8·2칸 들여쓰기·LF로 저장하며 배열 순서를 유지한다. 동일한 바이트는 다시 쓰지 않는다.
-- 검증: [파일 저장 테스트](../../frontend-react/electron/workspace-writer.test.mjs)에서 실제 임시 Git 저장소로 동일 내용 저장 후 변경 없음, API 수정 후 해당 JSON 한 파일만 변경됨을 확인했다.
+- 검증: [파일 저장 테스트](../../frontend-react/electron/tests/workspace-writer.test.mjs)에서 실제 임시 Git 저장소로 동일 내용 저장 후 변경 없음, API 수정 후 해당 JSON 한 파일만 변경됨을 확인했다.
 
 ## 08.02 공유 파일과 개인 파일 구분
 
 상태: **완료**
 
 - 현재: 작업 폴더의 공유 JSON과 사용자 데이터 폴더의 SQLite를 분리한다. 환경 템플릿에는 비밀 참조만 저장한다.
-- 검증: macOS Electron [화면 검사](../../frontend-react/electron/workspace-smoke.mjs)에서 개인 설정과 이력이 실제 SQLite에 기록된 상태로 테스트 저장소를 전체 스테이징했다. Git 인덱스에는 공유 JSON만 있고 테스트 비밀값은 없음을 확인했다.
+- 검증: macOS Electron [화면 검사](../../frontend-react/electron/scripts/workspace-smoke.mjs)에서 개인 설정과 이력이 실제 SQLite에 기록된 상태로 테스트 저장소를 전체 스테이징했다. Git 인덱스에는 공유 JSON만 있고 테스트 비밀값은 없음을 확인했다.
 
 ## 08.03 파일 검증·포맷 업그레이드
 
@@ -29,7 +29,7 @@
 상태: **완료**
 
 - 현재: 외부 Git 도구로 공유 JSON을 교환하며, 앱에서 외부 변경을 감지하고 사용자 선택으로 반영한다.
-- 검증: macOS Electron [화면 검사](../../frontend-react/electron/workspace-smoke.mjs)에서 임시 로컬 Git 원격과 두 작업 폴더를 사용했다. clone 후 앱 편집·저장, 해당 API 파일만 변경, 외부 push/pull, 앱 반영·재열기와 두 폴더의 파일 일치를 확인했다.
+- 검증: macOS Electron [화면 검사](../../frontend-react/electron/scripts/workspace-smoke.mjs)에서 임시 로컬 Git 원격과 두 작업 폴더를 사용했다. clone 후 앱 편집·저장, 해당 API 파일만 변경, 외부 push/pull, 앱 반영·재열기와 두 폴더의 파일 일치를 확인했다.
 
 ## 08.05 앱 내 원격 변경 확인
 

@@ -1,4 +1,4 @@
-import type { DraftSummary, DraftTarget, PersonalRecord, SaveHistorySummary } from '../src/types/desktopData.js'
+import type { DraftSummary, DraftTarget, PersonalRecord, SaveHistorySummary } from '../../src/types/desktopData.js'
 
 /** Main이 유효한 작업 공간 핸들에서 얻는 내부 식별자. Renderer가 전달한 값을 그대로 사용하지 않습니다. */
 export type LocalWorkspace = { localFolderId: string; workspaceId: string }

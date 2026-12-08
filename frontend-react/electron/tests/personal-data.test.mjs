@@ -7,10 +7,10 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 
 const require = createRequire(import.meta.url)
-const { openPersonalDatabaseConnection } = require('../dist-electron/electron/personal-database-schema.cjs')
-const { PersonalDataStore, historyIdsToPrune } = require('../dist-electron/electron/personal-data-store.cjs')
-const { openPersonalDatabase } = require('../dist-electron/electron/personal-database.cjs')
-const { validatePreferences, validateDraft, validateHistory, PERSONAL_LIMITS } = require('../dist-electron/electron/personal-data-validation.cjs')
+const { openPersonalDatabaseConnection } = require('../../dist-electron/electron/personal-data/personal-database-schema.cjs')
+const { PersonalDataStore, historyIdsToPrune } = require('../../dist-electron/electron/personal-data/personal-data-store.cjs')
+const { openPersonalDatabase } = require('../../dist-electron/electron/personal-data/personal-database.cjs')
+const { validatePreferences, validateDraft, validateHistory, PERSONAL_LIMITS } = require('../../dist-electron/electron/personal-data/personal-data-validation.cjs')
 const hash = `sha256:${'a'.repeat(64)}`
 const stringify = value => JSON.stringify(value)
 const errorCode = code => error => { assert.equal(error.code, code); return true }

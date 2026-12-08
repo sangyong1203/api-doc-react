@@ -1,5 +1,5 @@
-import type { DesktopErrorCode, SharedApi, SharedValues, WorkspaceSnapshot } from '../src/types/desktopData.js'
-import { object, requireData, text, uuid, validateHistory } from './personal-data-validation.cjs'
+import type { DesktopErrorCode, SharedApi, SharedValues, WorkspaceSnapshot } from '../../src/types/desktopData.js'
+import { object, requireData, text, uuid, validateHistory } from '../personal-data/personal-data-validation.cjs'
 
 export const WORKSPACE_LIMITS = { fileBytes: 8 * 1024 * 1024, totalBytes: 64 * 1024 * 1024, files: 1000 }
 export const WORKSPACE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/

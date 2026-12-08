@@ -16,11 +16,11 @@
     "build": "npm run type-check && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "desktop:build": "tsc -p tsconfig.electron.json --noEmit false",
-    "desktop:test": "npm run desktop:build && node --test electron/ipc-security.test.mjs",
-    "desktop:sqlite-test": "npm run desktop:build && node electron/sqlite-smoke.mjs development",
-    "desktop:sqlite-test:packaged": "node electron/sqlite-smoke.mjs packaged",
-    "desktop:dev": "npm run desktop:build && node electron/dev.mjs",
-    "desktop:compat-test": "npm run desktop:build && node --test electron/personal-storage-compat.test.mjs",
+    "desktop:test": "npm run desktop:build && node --test electron/tests/ipc-security.test.mjs",
+    "desktop:sqlite-test": "npm run desktop:build && node electron/scripts/sqlite-smoke.mjs development",
+    "desktop:sqlite-test:packaged": "node electron/scripts/sqlite-smoke.mjs packaged",
+    "desktop:dev": "npm run desktop:build && node electron/scripts/dev.mjs",
+    "desktop:compat-test": "npm run desktop:build && node --test electron/tests/personal-storage-compat.test.mjs",
     "desktop:package": "npm run build && npm run desktop:compat-test && electron-forge package --platform=win32 --arch=x64"
   },
   "dependencies": {

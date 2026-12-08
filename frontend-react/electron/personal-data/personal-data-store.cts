@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
-import type { DraftSummary, PersonalRecord, SaveHistorySummary } from '../src/types/desktopData.js'
+import type { DraftSummary, PersonalRecord, SaveHistorySummary } from '../../src/types/desktopData.js'
 import type { LocalWorkspace, PersonalOperation } from './personal-data-contract.cjs'
 import { PersonalDatabaseError } from './personal-database-contract.cjs'
 import { contentHash, object, PERSONAL_LIMITS, requireData, revision, text, uuid, validateDraft, validateHistory, validatePreferences } from './personal-data-validation.cjs'

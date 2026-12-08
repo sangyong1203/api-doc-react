@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
-const { isAppCloseState, isTrustedAppUrl, isTrustedIpcSender } = require('../dist-electron/electron/ipc-security.cjs')
+const { isAppCloseState, isTrustedAppUrl, isTrustedIpcSender } = require('../../dist-electron/electron/ipc-security.cjs')
 
 test('배포 URL은 고정 프로토콜·host를 사용하고 유사 주소·다른 출처는 거부한다', () => {
   for (const url of ['apidoc://app/', 'apidoc://app/workspace?selected=1#api']) {

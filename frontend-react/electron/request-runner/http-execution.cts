@@ -1,9 +1,9 @@
 import { request as httpRequest, validateHeaderName, validateHeaderValue } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import type { ClientRequest } from 'node:http'
-import { HTTP_RESPONSE_LIMIT_MIB, type HttpResponse } from '../src/types/desktopData.js'
-import { object, text } from './personal-data-validation.cjs'
-import { WorkspaceError } from './workspace-format.cjs'
+import { HTTP_RESPONSE_LIMIT_MIB, type HttpResponse } from '../../src/types/desktopData.js'
+import { object, text } from '../personal-data/personal-data-validation.cjs'
+import { WorkspaceError } from '../workspace/workspace-format.cjs'
 
 const MAX_BODY = 8 * 1024 * 1024
 const MAX_RESPONSE = HTTP_RESPONSE_LIMIT_MIB * 1024 * 1024

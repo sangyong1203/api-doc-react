@@ -54,9 +54,9 @@ try {
   await assert.rejects(access(dbFile), { code: 'ENOENT' })
   await wait(`Boolean(document.querySelector(${urlSelector}))`)
   await main.evaluate(`(()=>{
-    const app=process.mainModule.require('electron')
+    const app=process.mainModule.require('electron','workspace')
     const threads=process.mainModule.require('node:worker_threads')
-    const modulePath=process.mainModule.require('node:path').join(app.app.getAppPath(),'dist-electron','electron')
+    const modulePath=process.mainModule.require('node:path').join(app.app.getAppPath(),'dist-electron','electron','workspace')
     const {WorkspaceService}=process.mainModule.require(modulePath+'/workspace-service.cjs')
     const {WorkspaceError}=process.mainModule.require(modulePath+'/workspace-format.cjs')
     const proto=WorkspaceService.prototype
@@ -83,7 +83,7 @@ try {
 
   if (future) {
     const require = createRequire(import.meta.url)
-    const { openPersonalDatabaseConnection } = require('../dist-electron/electron/personal-database-schema.cjs')
+    const { openPersonalDatabaseConnection } = require('../../dist-electron/electron/personal-data/personal-database-schema.cjs')
     const database = openPersonalDatabaseConnection(profile, 'future-test')
     database.exec('PRAGMA user_version = 2')
     database.close()
@@ -129,7 +129,7 @@ try {
 } finally {
   try {
     await main.evaluate(`(()=>{
-      const app=process.mainModule.require('electron')
+      const app=process.mainModule.require('electron','workspace')
       if(globalThis.workspaceSmoke){
         const probe=workspaceSmoke
         app.dialog.showOpenDialog=probe.picker

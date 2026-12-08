@@ -3,7 +3,7 @@ import { constants } from 'node:fs'
 import { link, lstat, mkdir, open, readdir, realpath, rmdir, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import type { Stats } from 'node:fs'
-import type { ContentHash, WorkspaceSnapshot } from '../src/types/desktopData.js'
+import type { ContentHash, WorkspaceSnapshot } from '../../src/types/desktopData.js'
 import { isWorkspaceTemporary, validateWorkspaceBundle, WORKSPACE_LIMITS, WORKSPACE_UUID, WorkspaceError } from './workspace-format.cjs'
 
 export type WorkspaceRoot = { canonicalPath: string; device: number; inode: number }

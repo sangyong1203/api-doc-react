@@ -6,9 +6,10 @@
 
 상태: **완료**
 
-- 현재: Electron 개발 실행·Windows 패키징, 중복 실행 제어와 전체 작업 공간의 미저장·실행 중 요청 종료 보호 구현.
+- 현재: Electron 개발 실행·Windows 패키징, 중복 실행 제어와 전체 작업 공간의 미저장·실행 중 요청 종료 보호 구현. Electron 소스는 [데스크톱 설계](../desktop-design.md#2-런타임과-의존성)에 따라 기능별로 배치.
 - 검증: 개발/패키징 앱 자동 검증에서 화면 로드·격리·중복 실행·종료 취소 및 입력 보존·종료 확인 통과. 네이티브 확인창 선택은 자동 검증에서 대체했으며, 2026-11-20 사용자 직접 정상 동작 확인. 타입 검사·린트·빌드·패키징 통과.
 - 검증: 2026-11-22 macOS arm64에서 `desktop:dev` 창 표시·React 화면 로드·Preload 버전 조회·Renderer 격리 확인. Mac 로컬 ASAR에서도 화면·격리·CSP·중복 실행·미저장 종료 취소/확인 회귀 검사 통과. 확인창 선택은 자동화로 대체했으며 macOS 설치 검증은 포함하지 않음.
+- 검증: 기능별 경로에서 클린 빌드 및 회귀 테스트 199건 통과. macOS 개발 Electron과 로컬 ASAR의 SQLite Worker가 저장·재실행·읽기 전용 검증을 통과했다.
 - 남은 작업: 설치 프로그램은 10.03에서 진행.
 
 ## 02.02 Renderer·Preload·내부 기능 IPC 계약
@@ -32,8 +33,8 @@
 상태: **검증 대기**
 
 - 현재: 네이티브 선택 폴더에 빈 작업 공간 생성, v1 공유 파일 읽기·검증·목록 표시, 작업 공간 전환 구현. 취소·실패·이미 열린 폴더 재선택 시 미저장 편집 보존. 폴더 식별 정보와 API 저장 이력을 개인 DB에 기록하며 기존 API의 명세·선택 세트 편집은 저장 버튼에 연결. 실제 호출·비밀 실제값 복원은 비활성화.
-- 검증: [파일·서비스 테스트](../../frontend-react/electron/workspace.test.mjs)·[Preload 테스트](../../frontend-react/electron/workspace-preload.test.mjs)·[화면 변환 테스트](../../frontend-react/src/features/workspace/storageModel.test.mjs) 80건 통과. 기존 저장 포맷 사례 55건, 실제 파일 생성·읽기·링크/경합 거부, handle 소유 관계·최근 경로 검증 포함.
-- 검증: macOS arm64 개발/ASAR 앱에서 실제 파일·SQLite·IPC를 사용한 [화면 검증](../../frontend-react/electron/workspace-smoke.mjs) 통과. 생성·열기·전환, 취소/잘못된 파일의 편집 보존, 재로드 후 handle 거부 확인. 네이티브 선택창의 반환값만 임시 경로로 대체했으며 직접 선택 검증은 포함하지 않음. 타입 검사·린트·빌드·Mac 로컬 패키징 통과.
+- 검증: [파일·서비스 테스트](../../frontend-react/electron/tests/workspace.test.mjs)·[Preload 테스트](../../frontend-react/electron/tests/workspace-preload.test.mjs)·[화면 변환 테스트](../../frontend-react/src/features/workspace/storageModel.test.mjs) 80건 통과. 기존 저장 포맷 사례 55건, 실제 파일 생성·읽기·링크/경합 거부, handle 소유 관계·최근 경로 검증 포함.
+- 검증: macOS arm64 개발/ASAR 앱에서 실제 파일·SQLite·IPC를 사용한 [화면 검증](../../frontend-react/electron/scripts/workspace-smoke.mjs) 통과. 생성·열기·전환, 취소/잘못된 파일의 편집 보존, 재로드 후 handle 거부 확인. 네이티브 선택창의 반환값만 임시 경로로 대체했으며 직접 선택 검증은 포함하지 않음. 타입 검사·린트·빌드·Mac 로컬 패키징 통과.
 - 남은 작업: 사용자 직접 네이티브 폴더 선택과 Windows 앱 검증. macOS 설치·배포 검증은 10.07 보류 범위.
 
 ## 02.05 파일 저장·오류 복구
@@ -41,11 +42,11 @@
 상태: **진행 중**
 
 - 현재: [파일 저장 설계](../storage-design.md#51-파일-저장-계층과-복구-기록)에 따른 Main 전용 저장 계층 구현. 전체 revision·대상 해시·최종 문서 검증, 폴더별 직렬화, 임시 파일 교체/배타적 생성/삭제, 작업 ID 중복 방지·상태 조회, 원본/후보 저널과 명시적 완료/원복 제공. 기존 API 한 개의 공통 명세·선택 세트를 기존 저장 버튼·IPC에 연결하고 성공 뒤 Main에서 개인 이력을 기록. 정상 종료는 파일 작업·이력 처리를 기다림. 추가 편집·오류·충돌은 기존 화면에 보존하며 결과 불명확 시 같은 버튼으로 상태만 조회.
-- 검증: [파일 저장·복구 테스트](../../frontend-react/electron/workspace-writer.test.mjs) 29건에서 실제 파일 저장·재열기·보상·중복/충돌 검사, 별도 프로세스 강제 종료 후 완료/원복 및 복구 중 재중단 확인. 권한·공간 부족·파일 점유는 모의 오류이며 Windows 실제 검증·하드웨어 전원 손실 검증은 포함하지 않음.
+- 검증: [파일 저장·복구 테스트](../../frontend-react/electron/tests/workspace-writer.test.mjs) 29건에서 실제 파일 저장·재열기·보상·중복/충돌 검사, 별도 프로세스 강제 종료 후 완료/원복 및 복구 중 재중단 확인. 권한·공간 부족·파일 점유는 모의 오류이며 Windows 실제 검증·하드웨어 전원 손실 검증은 포함하지 않음.
 - 검증: 기존 폴더·IPC·SQLite와 저장 연결 회귀 테스트 총 172건, 타입 검사·린트·빌드 통과. macOS 개발/로컬 ASAR 화면에서 기존 버튼의 파일 저장·재열기, 저장 중 추가 편집 보존, 외부 충돌 시 파일/입력 보존 확인. 네이티브 폴더 선택 응답만 임시 경로로 대체하며 별도 저장·복구 화면은 추가하지 않음.
 - 현재: 폴더 재열기 전에 미완료 저널을 탐지하고 네이티브 확인창에서 저장 완료·원복·취소를 선택. 복구 후 검증한 snapshot으로 폴더를 열며 취소 시 기존 세션을 보존.
 - 검증: 실제 저장 프로세스 강제 종료 후 불일치 상태에서 폴더 열기 서비스로 탐지·취소·완료·원복·외부 변경 보존을 검증. 확인창 응답은 테스트에서 대체함.
-- 검증: macOS 개발 Electron [화면 회귀 검사](../../frontend-react/electron/workspace-smoke.mjs)에서 완료 기록 쓰기 중단 후 폴더 재열기, 확인창 설정과 취소 시 기존 화면·저널 보존, 완료·원복 후 파일 및 폴더 열기를 확인. 네이티브 확인창 응답은 대체함.
+- 검증: macOS 개발 Electron [화면 회귀 검사](../../frontend-react/electron/scripts/workspace-smoke.mjs)에서 완료 기록 쓰기 중단 후 폴더 재열기, 확인창 설정과 취소 시 기존 화면·저널 보존, 완료·원복 후 파일 및 폴더 열기를 확인. 네이티브 확인창 응답은 대체함.
 - 검증: macOS 개발 Electron의 네이티브 복구 확인창을 사용자가 직접 조작. 저장 완료 후 후보 컬렉션과 완료 저널, 되돌리기 후 빈 트리 파일과 원복 저널을 대조해 확인.
 - 현재: 복구를 막는 외부 파일 변경과 저널 읽기·검증 실패를 구분해 안내. 저장 검증 오류에 입력 세트 순서를 표시하고, 비밀 참조에 값을 입력한 경우 세트 이름과 필드 위치를 표시.
 - 남은 작업: Windows 점유·junction·경합·설치본 검증. 비밀 실제값 입력·새 참조 생성/주입은 04.04 후속.
@@ -56,7 +57,7 @@
 
 - 현재: 창 포커스가 돌아오거나 사용자가 **파일 상태 확인**을 선택하면 활성 작업 폴더를 검사한다. 외부 변경은 확인 팝업에서 명시적으로 반영하며, 읽을 수 없는 파일 또는 미저장 API와 겹치는 변경은 안내하고 현재 편집을 보존한다.
 - 검증: macOS Electron에서 창을 그대로 둔 동안 팝업이 자동으로 뜨지 않고, 수동 확인과 창 포커스 이벤트로 파일 오류·Git 변경을 감지하는 것을 확인했다.
-- 검증: macOS 개발 Electron [화면 회귀 검사](../../frontend-react/electron/workspace-smoke.mjs)에서 직접 파일 변경·임시 손상·미저장 충돌과 별도 로컬 복제본에서의 `git pull` 감지·반영을 확인.
+- 검증: macOS 개발 Electron [화면 회귀 검사](../../frontend-react/electron/scripts/workspace-smoke.mjs)에서 직접 파일 변경·임시 손상·미저장 충돌과 별도 로컬 복제본에서의 `git pull` 감지·반영을 확인.
 
 ## 02.07 SQLite 개인 설정·저장 이력
 
@@ -71,7 +72,7 @@
 - 현재: [개인 저장소 설계안](../personal-storage-design.md)에 따른 DB Worker·v1 스키마·DTO/참조 검증·설정/초안 CAS·이력 조회/보관 구현. WAL 백업·해시/무결성 검증, 사전 백업을 거치는 순차 migration 기반, 원본·후보 보존 복구와 별도 복구 Worker 제공. 미완료 복구 표식은 정상 열기를 차단하고 명시적 원본 복귀만 허용. 배포 스키마는 v1. Main에서 첫 폴더 요청 시 DB를 열고 정상 종료 시 Worker를 닫으며 폴더 식별 정보 조회·등록을 연결. 기존 API 파일 저장 뒤 선택 세트의 개인 이력 기록은 연결.
 - 검증: 2026-11-20 개발/Windows ASAR 앱에서 Electron 45.4.1·Node 24.22.3·SQLite 3.54.1 로드, 저장·조회·커밋·롤백·무결성·별도 앱 재실행 후 보존·읽기 전용 쓰기 거부 통과. 타입 검사·린트·빌드·패키징 통과. 명령은 [README](../../frontend-react/README.md#내장-sqlite-호환성-검증) 참조.
 - 검증: 2026-11-22 macOS arm64 개발 Electron에서도 같은 런타임 버전으로 `desktop:sqlite-test` 통과. 임시 프로필의 실제 Worker·SQLite에서 저장·조회·WAL·커밋·롤백·무결성·별도 앱 재실행 후 보존·읽기 전용 쓰기 거부 확인. 프로젝트 타입 검사 통과. macOS 패키징·설치본은 미검증.
-- 검증: [개인 DB 기반 테스트](../../frontend-react/electron/personal-database.test.mjs)·[개인 데이터 테스트](../../frontend-react/electron/personal-data.test.mjs)·[백업/복구 테스트](../../frontend-react/electron/personal-database-maintenance.test.mjs)·IPC 보안 테스트 통과. DTO/CAS·초안 128 MiB 경계·이력 중복/보관·백업 변조/공간 부족·순차 migration 롤백·복구 네 단계 및 COMMIT 전/후 강제 종료·원본 복귀 확인. 이력 512 MiB 정리는 메타데이터 계산 검사, Windows 파일 점유는 모의 오류 검사이며 migration 상위 버전은 테스트 fixture임. `frontend-react`에서 `npm run desktop:build` 후 `node --test electron/personal-database-maintenance.test.mjs electron/personal-data.test.mjs electron/personal-database.test.mjs electron/ipc-security.test.mjs`로 실행. macOS 실제 Main·Worker에서 저장/재열기·WAL 백업·원본 보존 복구·손상 DB 전용 Worker 복구 확인. 타입 검사·린트 통과. Mac ASAR에서는 폴더 정보 등록·조회와 정상 종료를 포함한 실제 Main·Worker 연결 확인. 현재 저장 서비스 전체의 Windows 실행·ASAR 검증은 남아 있음.
+- 검증: [개인 DB 기반 테스트](../../frontend-react/electron/tests/personal-database.test.mjs)·[개인 데이터 테스트](../../frontend-react/electron/tests/personal-data.test.mjs)·[백업/복구 테스트](../../frontend-react/electron/tests/personal-database-maintenance.test.mjs)·IPC 보안 테스트 통과. DTO/CAS·초안 128 MiB 경계·이력 중복/보관·백업 변조/공간 부족·순차 migration 롤백·복구 네 단계 및 COMMIT 전/후 강제 종료·원본 복귀 확인. 이력 512 MiB 정리는 메타데이터 계산 검사, Windows 파일 점유는 모의 오류 검사이며 migration 상위 버전은 테스트 fixture임. `frontend-react`에서 `npm run desktop:build` 후 `node --test electron/tests/personal-database-maintenance.test.mjs electron/tests/personal-data.test.mjs electron/tests/personal-database.test.mjs electron/tests/ipc-security.test.mjs`로 실행. macOS 실제 Main·Worker에서 저장/재열기·WAL 백업·원본 보존 복구·손상 DB 전용 Worker 복구 확인. 타입 검사·린트 통과. Mac ASAR에서는 폴더 정보 등록·조회와 정상 종료를 포함한 실제 Main·Worker 연결 확인. 현재 저장 서비스 전체의 Windows 실행·ASAR 검증은 남아 있음.
 - 현재: 앱에서 API 파일을 삭제하면 같은 폴더의 해당 API 저장 이력과 열린 탭·활성 탭·본문 보기 설정을 정리한다. 파일 삭제와 DB 정리 결과를 구분한다.
 - 검증: 실제 SQLite Worker로 대상 이력과 탭 설정 정리, 다른 API·복제 폴더·환경 선택 보존, 파일 충돌 시 정리 방지, DB 정리 실패 시 파일 삭제 결과 보존을 확인했다.
 - 남은 작업: Windows 실행본 재실행 후 설정·이력 보존, 파일 점유 및 설치·업데이트 시 데이터 보존 검증. 개인 설정 UI는 후속 범위.
@@ -83,4 +84,4 @@
 - 현재: APIDOC 0.1.0 기준 DB와 공유 파일로 패키징 전 호환성을 검사한다. 저장 응답이 불명확하면 기존 작업 ID로 상태를 확인한다. HTTP 시간 초과·응답 유실 시 서버 처리 가능성을 안내한다. DB Worker 종료, 미지원 개인 DB 버전, 미지원 공유 파일 포맷을 IPC에서 구분한다.
 - 검증: 이전 설정·저장 이력과 공유 API·세트 연결, 설정 수정 후 DB 재열기, SQLite 무결성·외래 키, 공유 파일 보존을 확인했다. 관련 테스트 107건에서 실제 Worker 강제 종료·미지원 DB의 오류 코드 전달, 미지원 DB 원본 보존, 저장 IPC 응답 유실 시 자동 재전송 방지를 확인했다.
 - 검증: macOS Electron 화면에서 미지원 공유 포맷을 열 때 기존 편집과 원본을 유지하고, 서버 응답이 끊겼을 때 처리 여부 확인을 안내하며 요청을 한 번만 보낸 것을 확인했다.
-- 검증: macOS 개발 Electron [화면 검사](../../frontend-react/electron/storage-failure-smoke.mjs)에서 실제 저장 완료 응답을 시간 초과로 대체한 뒤 같은 작업 ID로 상태만 조회하고 이력이 한 건임을 확인했다. 실제 DB Worker를 종료했을 때 오류와 편집 보존을 확인했으며, 상위 버전 DB를 열 때 버전 안내와 기존 DB 원본·편집 보존을 확인했다.
+- 검증: macOS 개발 Electron [화면 검사](../../frontend-react/electron/scripts/storage-failure-smoke.mjs)에서 실제 저장 완료 응답을 시간 초과로 대체한 뒤 같은 작업 ID로 상태만 조회하고 이력이 한 건임을 확인했다. 실제 DB Worker를 종료했을 때 오류와 편집 보존을 확인했으며, 상위 버전 DB를 열 때 버전 안내와 기존 DB 원본·편집 보존을 확인했다.

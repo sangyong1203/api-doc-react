@@ -46,7 +46,7 @@ Main이 한 DB Worker를 소유하며 Worker만 연결·SQL·트랜잭션을 처
 
 ## 4. 테이블 구조
 
-아래는 논리 스키마다. v1 DDL은 [개인 DB 스키마](../frontend-react/electron/personal-database-schema.cts), JSON 구조·참조 검증은 [개인 DTO 검증기](../frontend-react/electron/personal-data-validation.cts), DB 저장·조회·보관 처리는 [개인 데이터 저장소](../frontend-react/electron/personal-data-store.cts)에서 관리한다. 날짜는 고정 UTC ISO 8601(밀리초 포함), UUID는 공유 포맷과 같은 소문자 형식이다.
+아래는 논리 스키마다. v1 DDL은 [개인 DB 스키마](../frontend-react/electron/personal-data/personal-database-schema.cts), JSON 구조·참조 검증은 [개인 DTO 검증기](../frontend-react/electron/personal-data/personal-data-validation.cts), DB 저장·조회·보관 처리는 [개인 데이터 저장소](../frontend-react/electron/personal-data/personal-data-store.cts)에서 관리한다. 날짜는 고정 UTC ISO 8601(밀리초 포함), UUID는 공유 포맷과 같은 소문자 형식이다.
 
 | 테이블 | 키·주요 컬럼 | 관계·제약 |
 | --- | --- | --- |
@@ -109,7 +109,7 @@ v1 본문은 `{payloadVersion, common, selectedPreset: {id, name, values}}`다. 
 
 - 비밀값 실제값은 메모리 저장소에 두며 영구 DTO에는 `secretRef` 또는 명시적 미입력 상태만 사용한다. `***`를 실제 복원값으로 사용하지 않는다.
 - Main은 허용 필드로 영구 DTO를 새로 구성하고 검증한다. 문자열 검색만으로 비밀값 제거를 보장하지 않는다. 입력값의 비밀 구분·주입 계약(04.04)이 연결되기 전에는 안전성이 확인되지 않은 값 영구 저장을 활성화하지 않는다.
-- [개인 데이터 내부 계약](../frontend-react/electron/personal-data-contract.cts)은 Main 서비스 전용이다. `rememberWorkspace` 호출 전에는 경로·manifest를 확인하고, 저장 호출 전에는 현재 snapshot의 API·세트 소유 관계와 안전한 DTO 구성을 확인한다. preset 초안의 `commonJson`은 현재 API의 필드·파일 행 참조 검사용이며 DB에 함께 저장하지 않는다. 복구 후보 조회는 이전 명세의 편집값을 보존하므로 현재 화면에 적용하기 전에 다시 대조한다.
+- [개인 데이터 내부 계약](../frontend-react/electron/personal-data/personal-data-contract.cts)은 Main 서비스 전용이다. `rememberWorkspace` 호출 전에는 경로·manifest를 확인하고, 저장 호출 전에는 현재 snapshot의 API·세트 소유 관계와 안전한 DTO 구성을 확인한다. preset 초안의 `commonJson`은 현재 API의 필드·파일 행 참조 검사용이며 DB에 함께 저장하지 않는다. 복구 후보 조회는 이전 명세의 편집값을 보존하므로 현재 화면에 적용하기 전에 다시 대조한다.
 - 특히 rawBodyText·문서 예시·URL은 실제 비밀값이 섞일 수 있다. 비밀 필드가 포함되거나 분리 여부를 확인할 수 없는 JSON 원문은 저장하지 않고 재입력 필요 상태로 안내한다. 안전한 구조화 값만 저장하며 원문을 몰래 마스킹해 복구했다고 표시하지 않는다.
 - Multipart 파일 행은 활성 상태와 명세만 보관하고 복원 후 재선택을 요구한다. 오류·로그·백업·내보내기에도 같은 제외 규칙을 적용한다.
 
@@ -144,7 +144,7 @@ v1 본문은 `{payloadVersion, common, selectedPreset: {id, name, values}}`다. 
 
 ### 업그레이드
 
-등록된 배포 스키마는 v1이다. [순차 migration 엔진](../frontend-react/electron/personal-database-migrations.cts)의 소스 레지스트리에 검토된 다음 버전만 추가한다. 테스트의 v2·v3 fixture는 엔진 검증용이며 배포 DB 버전을 올리지 않는다. SQL·변환 함수·대상 버전은 Main/Renderer 요청으로 받지 않는다.
+등록된 배포 스키마는 v1이다. [순차 migration 엔진](../frontend-react/electron/personal-data/personal-database-migrations.cts)의 소스 레지스트리에 검토된 다음 버전만 추가한다. 테스트의 v2·v3 fixture는 엔진 검증용이며 배포 DB 버전을 올리지 않는다. SQL·변환 함수·대상 버전은 Main/Renderer 요청으로 받지 않는다.
 
 1. 개인 데이터 API 접수를 막고 큐·트랜잭션 종료를 기다린다. 미완료 파일 복구 저널이 있다면 먼저 복구 판단을 마치며 DB 변경과 혼합하지 않는다.
 2. 업그레이드 전 원본의 독립 백업을 만들고 검증한다. 백업 실패·공간 부족이면 업그레이드를 시작하지 않는다.
@@ -157,7 +157,7 @@ v1 본문은 `{payloadVersion, common, selectedPreset: {id, name, values}}`다. 
 ### 이전 버전 호환성 검증
 
 - 저장 테이블·JSON 필드·기본값·참조 의미를 바꿀 때 기존 DB와 JSON을 읽을 수 있는지 확인한다. 기존 형식을 읽는 규칙을 유지하거나 필요한 데이터 변환과 회귀 검증을 같은 변경에 추가한다.
-- [v1 기준 DB](../frontend-react/electron/personal-storage-v1.fixture.json)는 APIDOC 0.1.0(`b61edb2`)에서 합성 설정과 이력을 저장한 뒤 추출한 SQL 사본이다. 대응하는 [v1 공유 샘플](storage-v1.samples.json)의 `main` 데이터는 테스트에서 해시를 검사한다. 지원하는 이전 버전의 기준을 유지하고 새 포맷 샘플은 별도로 추가한다.
+- [v1 기준 DB](../frontend-react/electron/tests/personal-storage-v1.fixture.json)는 APIDOC 0.1.0(`b61edb2`)에서 합성 설정과 이력을 저장한 뒤 추출한 SQL 사본이다. 대응하는 [v1 공유 샘플](storage-v1.samples.json)의 `main` 데이터는 테스트에서 해시를 검사한다. 지원하는 이전 버전의 기준을 유지하고 새 포맷 샘플은 별도로 추가한다.
 - `frontend-react`에서 `npm run desktop:compat-test`로 검증한다. 테스트는 이전 DB를 현재 Worker와 작업 공간 서비스로 열고 설정·이력과 API·세트의 연결, 설정 수정 후 DB 재열기, SQLite 무결성·외래 키와 공유 파일 원문 보존을 확인한다. Windows 실행 폴더 패키징은 이 검사를 통과해야 한다.
 
 ## 8. 백업·내보내기·복구
@@ -166,9 +166,9 @@ v1 본문은 `{payloadVersion, common, selectedPreset: {id, name, values}}`다. 
 - WAL 사용 중인 DB의 `personal.sqlite` 하나만 파일 복사하지 않는다. Node backup API와 SQLite Online Backup을 사용하며, 실제 Electron에서의 백업·실패 동작은 구현 시 별도 검증한다. [Node backup API](https://github.com/nodejs/node/blob/v24.x/doc/api/sqlite.md#sqlitebackupsourceDb-path-options), [SQLite 백업](https://sqlite.org/backup.html) 참조.
 - 이름은 Main이 UTC 시각·DB 버전·UUID로 생성하고 별도 메타데이터에 앱 버전·SHA-256·생성 목적을 기록한다. 백업 파일도 개인 데이터이며 암호화 저장소로 취급하지 않는다.
 - 자동 백업은 마이그레이션 전 실행한다. 정기 주기 백업은 이번 v1 범위에서 약속하지 않는다. 수동 내보내기는 검증된 독립 SQLite 백업과 메타데이터를 사용자 선택 위치에 생성한다.
-- [백업 모듈](../frontend-react/electron/personal-database-backup.cts)은 지정 디렉터리 아래 새 `<UTC>-v<버전>-<UUID>/`를 배타적으로 생성한다. 임시 사본에만 DELETE journal 모드를 적용해 WAL 의존성을 없앤 뒤 `personal.sqlite`·`metadata.json`으로 확정한다. 실패한 임시 파일은 보존하며, 자동 정리는 migration 사후 검증이 끝난 백업에만 적용한다. 시계가 역행해도 방금 완료한 migration의 사전 백업은 우선 보존한다.
+- [백업 모듈](../frontend-react/electron/personal-data/personal-database-backup.cts)은 지정 디렉터리 아래 새 `<UTC>-v<버전>-<UUID>/`를 배타적으로 생성한다. 임시 사본에만 DELETE journal 모드를 적용해 WAL 의존성을 없앤 뒤 `personal.sqlite`·`metadata.json`으로 확정한다. 실패한 임시 파일은 보존하며, 자동 정리는 migration 사후 검증이 끝난 백업에만 적용한다. 시계가 역행해도 방금 완료한 migration의 사전 백업은 우선 보존한다.
 - 복구는 사용자 선택·현재 편집 처리 확인 후 앱의 개인 저장소 접수를 중지하고 후보를 읽기 전용으로 검사한다. 상위 버전·손상·변조/해시 불일치는 거부한다. 검증한 임시 사본과 현재 DB를 보존하고 모든 연결을 닫은 상태에서 교체한다.
-- 기존 DB와 WAL/SHM은 한 묶음으로 보존한다. 열린 연결이나 남은 sidecar에 새 DB만 덮어쓰지 않는다. [복구 모듈](../frontend-react/electron/personal-database-recovery.cts)은 아래 단계와 중단 시 원본 복귀를 사용한다. Windows 파일 점유는 오류 주입과 실제 Windows 검증을 구분한다.
+- 기존 DB와 WAL/SHM은 한 묶음으로 보존한다. 열린 연결이나 남은 sidecar에 새 DB만 덮어쓰지 않는다. [복구 모듈](../frontend-react/electron/personal-data/personal-database-recovery.cts)은 아래 단계와 중단 시 원본 복귀를 사용한다. Windows 파일 점유는 오류 주입과 실제 Windows 검증을 구분한다.
 - 복구한 recent 경로와 ID는 접근 권한이 아니다. 다른 PC에서 가져온 폴더 연결은 자동 사용하지 않고 네이티브 재선택·manifest 확인 후 재연결한다. 외부 백업이 임의 경로 접근의 근거가 되어서는 안 된다.
 - 전체 초기화 전에는 사용자 확인과 사전 백업을 요구한다. 작업 폴더의 공유 JSON은 삭제하지 않는다. 소프트웨어 삭제는 이전 백업과 디스크의 물리적 안전 삭제를 보장하지 않는다.
 

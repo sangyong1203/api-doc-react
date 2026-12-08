@@ -21,7 +21,7 @@ const executable = mode === 'development' ? electron : path.resolve(process.env.
 // 개발·패키징 모두 서로 다른 앱 프로세스를 두 번 실행해 같은 임시 DB를 재조회합니다.
 async function runStage(stage) {
   const args = mode === 'development'
-    ? [path.resolve('dist-electron/electron/sqlite-probe-main.cjs'), profile, stage, token]
+    ? [path.resolve('dist-electron/electron/sqlite-probe/sqlite-probe-main.cjs'), profile, stage, token]
     : [`--user-data-dir=${profile}`, '--inspect=127.0.0.1:0']
   const child = spawn(executable, args, { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
   let output = ''
@@ -60,7 +60,7 @@ async function runStage(stage) {
     socket = new WebSocket(address)
     const sendProbe = () => {
       // Worker와 DB는 실제 app.asar 안의 모듈로 실행하며 일반 앱에 테스트 IPC를 추가하지 않습니다.
-      const expression = `(async()=>{const {app,BrowserWindow}=process.mainModule.require('electron');await app.whenReady();const window=BrowserWindow.getAllWindows()[0];if(window.webContents.isLoading())await new Promise(resolve=>window.webContents.once('did-finish-load',resolve));const path=process.mainModule.require('node:path');if(path.resolve(app.getPath('userData'))!==${JSON.stringify(profile)})throw Error('Unexpected test profile');const probe=process.mainModule.require(path.join(app.getAppPath(),'dist-electron/electron/sqlite-probe.cjs'));return probe.runSqliteProbe(${JSON.stringify({ directory, token, stage })});})()`
+      const expression = `(async()=>{const {app,BrowserWindow}=process.mainModule.require('electron');await app.whenReady();const window=BrowserWindow.getAllWindows()[0];if(window.webContents.isLoading())await new Promise(resolve=>window.webContents.once('did-finish-load',resolve));const path=process.mainModule.require('node:path');if(path.resolve(app.getPath('userData'))!==${JSON.stringify(profile)})throw Error('Unexpected test profile');const probe=process.mainModule.require(path.join(app.getAppPath(),'dist-electron/electron/sqlite-probe/sqlite-probe.cjs'));return probe.runSqliteProbe(${JSON.stringify({ directory, token, stage })});})()`
       socket.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } }))
     }
     const checkReady = () => socket.send(JSON.stringify({ id: 100, method: 'Runtime.evaluate', params: {
