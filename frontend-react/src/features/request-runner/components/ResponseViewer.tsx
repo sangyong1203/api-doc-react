@@ -2,11 +2,11 @@ import { useMemo, useState } from 'react'
 import { ArrowDownToLine, CircleAlert, LoaderCircle } from 'lucide-react'
 import { HTTP_RESPONSE_LIMIT_MIB } from '@/types/desktopData'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { Separator } from '@/components/ui/separator'
+import { Table, TableBody, TableCell, TableHead, TableRow } from '@/components/ui/table'
 import { TabsContent } from '@/components/ui/tabs'
 import { ViewTabs } from '@/components/ViewTabs'
 import type { ExecutionState, RequestSnapshot, ResponseData } from '@/features/workspace/types'
@@ -20,6 +20,76 @@ type ResponseViewerProps = {
 
 function formatFields(fields: RequestSnapshot['headers']): string {
   return fields.map(({ name, value }) => `${name}: ${value}`).join('\n') || '(없음)'
+}
+
+function responseHeaderFields(headers: string): RequestSnapshot['headers'] {
+  // 각 줄에서 첫 콜론만 구분자로 사용해 중복 헤더와 값 안의 콜론을 보존합니다.
+  return headers.split(/\r?\n/).filter(Boolean).map((line) => {
+    const separator = line.indexOf(':')
+    if (separator === -1) {
+      return { name: line, value: '' }
+    }
+    return { name: line.slice(0, separator), value: line.slice(separator + 1).replace(/^ /, '') }
+  })
+}
+
+function ExchangeHeadersTable({ response, requestSnapshot, live }: {
+  response: ResponseData | null
+  requestSnapshot: RequestSnapshot | null
+  live?: boolean
+}) {
+  const groups = [
+    {
+      label: '응답 요약',
+      rows: [
+        { name: '상태 코드', value: response ? `${response.status} ${response.statusText}`.trimEnd() : '—' },
+        { name: '본문 크기', value: response ? `${response.sizeBytes.toLocaleString('ko-KR')} B` : '—' },
+        { name: '경과 시간', value: response ? `${response.durationMs} ms` : '—' },
+      ],
+    },
+    {
+      label: 'Request Headers',
+      rows: requestSnapshot ? [{ name: 'Request URL', value: requestSnapshot.requestUrl }, ...requestSnapshot.headers] : [],
+      empty: '아직 실행한 요청이 없습니다.',
+    },
+    {
+      label: 'Response Headers',
+      rows: response ? responseHeaderFields(response.headers) : [],
+      empty: '응답 헤더가 없습니다.',
+    },
+  ]
+
+  return (
+    <div className="exchange-headers space-y-2">
+      <Table aria-label="요청 및 응답 헤더 상세" className="exchange-headers-table table-fixed border-collapse text-xs [&_td]:border [&_td]:border-border [&_th]:border [&_th]:border-border">
+        <colgroup>
+          <col className="w-2/5" />
+          <col />
+        </colgroup>
+        {groups.map(({ label, rows, empty }) => (
+          <TableBody key={label}>
+            <TableRow className="exchange-headers-group bg-muted/30">
+              <TableHead scope="rowgroup" colSpan={2} className="h-auto py-2 font-semibold">{label}</TableHead>
+            </TableRow>
+            {rows.map(({ name, value }, index) => (
+              <TableRow key={`${name}-${index}`}>
+                <TableHead scope="row" className="h-auto py-2 align-top whitespace-normal wrap-anywhere">{name}</TableHead>
+                <TableCell className="exchange-header-value align-top whitespace-pre-wrap wrap-anywhere">{value}</TableCell>
+              </TableRow>
+            ))}
+            {rows.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={2} className="whitespace-normal text-muted-foreground">{empty}</TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        ))}
+      </Table>
+      {live && requestSnapshot && (
+        <p className="request-snapshot-notice">연결용 요청 헤더는 생략하고 비밀값은 가립니다.</p>
+      )}
+    </div>
+  )
 }
 
 function hasBodyPayload(body: string): boolean {
@@ -104,16 +174,6 @@ function ResponseBody({ response, workspaceHandle }: { response: ResponseData; w
 }
 
 export function ResponseViewer({ execution, requestSnapshot, live, workspaceHandle }: ResponseViewerProps) {
-  const responseMetrics = execution.status === 'complete' ? (
-    <div className="response-metrics">
-      <Badge variant={execution.response.status >= 400 ? 'error' : 'success'}>
-        {execution.response.status} {execution.response.statusText}
-      </Badge>
-      <Badge variant="outline">경과 시간 {execution.response.durationMs} ms</Badge>
-      <Badge variant="outline">본문 {execution.response.sizeBytes.toLocaleString('ko-KR')} B</Badge>
-    </div>
-  ) : null
-
   return (
     <section className="response-viewer" aria-label="요청 및 응답 결과">
       <Card className="response-board" size="sm">
@@ -123,32 +183,17 @@ export function ResponseViewer({ execution, requestSnapshot, live, workspaceHand
           ]}>
             <Separator className="response-section-divider" />
             <TabsContent className="response-view-content" value="headers">
-              {responseMetrics}
-              <div className="exchange-data-sections">
-                {requestSnapshot && <section className="exchange-data-section rounded-lg border border-border p-3" aria-label="Request URL">
-                  <h3 className="exchange-data-title border-b border-border pb-2 text-xs font-medium text-muted-foreground">Request URL</h3>
-                  <pre className="response-code whitespace-pre-wrap break-all"><code>{requestSnapshot.requestUrl}</code></pre>
-                </section>}
-                <section className="exchange-data-section rounded-lg border border-border p-3" aria-label="Request Headers">
-                  <h3 className="exchange-data-title border-b border-border pb-2 text-xs font-medium text-muted-foreground">Request Headers</h3>
-                  <pre className="response-code"><code>{requestSnapshot ? formatFields(requestSnapshot.headers) : '아직 실행한 요청이 없습니다.'}</code></pre>
-                </section>
-                <section className="exchange-data-section rounded-lg border border-border p-3" aria-label="Response Headers">
-                  <h3 className="exchange-data-title border-b border-border pb-2 text-xs font-medium text-muted-foreground">Response Headers</h3>
-                  <pre className="response-code"><code>{execution.status === 'complete' ? execution.response.headers || '(없음)' : '응답 헤더가 없습니다.'}</code></pre>
-                </section>
-                <p className="request-snapshot-notice">{live ? '요청 헤더와 서버 응답입니다. 연결용 헤더는 생략하고 비밀값은 가립니다.' : '준비된 샘플 요청과 예시 응답입니다.'}</p>
-              </div>
+              <ExchangeHeadersTable response={execution.status === 'complete' ? execution.response : null}
+                requestSnapshot={requestSnapshot} live={live} />
             </TabsContent>
             <TabsContent className="response-view-content" value="payload">
-              {responseMetrics}
               {requestSnapshot ? (
                 <div className="exchange-data-sections">
-                  {requestSnapshot.pathParams.length > 0 && <section className="exchange-data-section rounded-lg border border-border p-3" aria-label="실행 당시 Path params">
+                  {requestSnapshot.pathParams.length > 0 && <section className="exchange-data-section rounded-none border border-border p-3" aria-label="실행 당시 Path params">
                     <h3 className="exchange-data-title border-b border-border pb-2 text-xs font-medium text-muted-foreground">Path params</h3>
                     <pre className="response-code"><code>{formatFields(requestSnapshot.pathParams)}</code></pre>
                   </section>}
-                  {requestSnapshot.queryParams.length > 0 && <section className="exchange-data-section rounded-lg border border-border p-3" aria-label="실행 당시 Query">
+                  {requestSnapshot.queryParams.length > 0 && <section className="exchange-data-section rounded-none border border-border p-3" aria-label="실행 당시 Query">
                     <h3 className="exchange-data-title border-b border-border pb-2 text-xs font-medium text-muted-foreground">Query</h3>
                     <div className="query-params-section pt-2">
                       <h4 className="query-params-title text-xs font-medium text-muted-foreground">Query Params</h4>
@@ -161,7 +206,7 @@ export function ResponseViewer({ execution, requestSnapshot, live, workspaceHand
                       </div>
                     )}
                   </section>}
-                  {hasBodyPayload(requestSnapshot.body) && <section className="exchange-data-section rounded-lg border border-border p-3" aria-label="실행 당시 Request Body">
+                  {hasBodyPayload(requestSnapshot.body) && <section className="exchange-data-section rounded-none border border-border p-3" aria-label="실행 당시 Request Body">
                     <h3 className="exchange-data-title border-b border-border pb-2 text-xs font-medium text-muted-foreground">Request Body{requestSnapshot.bodyFormat === 'multipart' ? ' · Multipart Form' : ''}</h3>
                     <pre className="response-code"><code>{requestSnapshot.body}</code></pre>
                   </section>}
@@ -179,7 +224,6 @@ export function ResponseViewer({ execution, requestSnapshot, live, workspaceHand
               )}
             </TabsContent>
             <TabsContent className="response-view-content" value="response" aria-busy={execution.status === 'running'}>
-              {responseMetrics}
               {execution.status === 'complete' ? (
                 <ResponseBody response={execution.response} workspaceHandle={workspaceHandle} />
               ) : execution.status === 'error' ? (
@@ -191,15 +235,15 @@ export function ResponseViewer({ execution, requestSnapshot, live, workspaceHand
               ) : (
                 <Empty className="response-placeholder p-3">
                   <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      {execution.status === 'running'
-                        ? <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" />
-                        : <ArrowDownToLine aria-hidden="true" />}
-                    </EmptyMedia>
+                    {execution.status === 'running' && (
+                      <EmptyMedia variant="icon">
+                        <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" />
+                      </EmptyMedia>
+                    )}
                     <EmptyTitle>
                       {execution.status === 'running' ? '응답 준비 중'
                         : execution.status === 'cancelled' ? '실행이 취소되었습니다'
-                        : '응답을 확인할 준비가 되었습니다'}
+                        : '응답 데이터가 없습니다'}
                     </EmptyTitle>
                     <EmptyDescription>
                       {execution.status === 'running' ? (live ? '서버 응답을 기다리고 있습니다.' : '취소 버튼으로 샘플 실행을 중단할 수 있습니다.')

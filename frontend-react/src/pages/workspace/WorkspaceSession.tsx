@@ -329,7 +329,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
               {documentOpen && <ApiDocumentationDialog request={activeTab.request}
                 onClose={() => setDocumentOpen(false)} /> }
               {historyOpen && <ApiSaveHistoryDialog apiName={activeTab.request.name}
-                entries={historyEntries} stored={Boolean(loaded)} busy={historyBusy} error={historyError}
+                entries={historyEntries} busy={historyBusy} error={historyError}
                 onRestore={(id) => { void restoreHistoryEntry(id) }} onClose={closeHistory} />}
             </TabsContent>
           ) : (

@@ -20,8 +20,9 @@
 
 상태: **완료**
 
-- 현재: 응답 상태·헤더·본문·경과 시간·본문 바이트를 표시. JSON·텍스트·바이너리를 구분하고 8 MiB 수신 상한과 측정 기준을 안내.
+- 현재: Headers 탭의 Key·값 표에 응답 요약과 요청 URL, 요청·응답 헤더를 표시하며 중복 헤더는 별도 행으로 유지. Response 탭은 JSON·텍스트·바이너리를 구분하고 8 MiB 수신 상한과 측정 기준을 안내.
 - 검증: [로컬 HTTP 테스트](../../frontend-react/electron/tests/http-execution.test.mjs)에서 응답 분류, 빈 본문, 중복 헤더, 시간·크기 및 정확히 8 MiB 수신과 1바이트 초과 거부를 확인. [macOS 개발 Electron 검증](../../frontend-react/electron/scripts/workspace-smoke.mjs)에서 실제 서버의 텍스트 오류 응답, JSON 들여쓰기와 큰 정수 보존, 바이너리 유형과 크기 표시를 확인.
+- 검증: macOS 개발 Electron의 샘플 요청에서 Headers 표의 실행 전 안내, 실행 후 상태·시간·크기와 요청 URL·응답 헤더 표시를 확인.
 
 ## 05.04 응답 파일 저장
 

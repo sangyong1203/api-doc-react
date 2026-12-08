@@ -705,14 +705,14 @@ try {
     await wait(`document.querySelector('${visible}')?.textContent.includes('실행이 취소되었습니다')`)
     assert.equal(sentMultipart, undefined)
     await click(`${visible} .request-send`)
-    await wait(`document.querySelector('${visible} .response-metrics')?.textContent.includes('204')`)
+    await wait(`document.querySelector('${visible} .response-viewer [role="status"]')?.textContent === '실행 완료: 204'`)
     assert.match(sentMultipart.contentType, /^multipart\/form-data; boundary=/)
     const form = await new Response(sentMultipart.body, { headers: { 'content-type': sentMultipart.contentType } }).formData()
     const attachment = form.get('attachment')
     assert.equal(attachment.name, path.basename(apiFile))
     assert.deepEqual(Buffer.from(await attachment.arrayBuffer()), await readFile(apiFile))
     await click(`${visible} .response-view-tabs [role="tab"][id$="-trigger-headers"]`)
-    assert.ok((await renderer.evaluate(`document.querySelector('${visible} [aria-label="Request Headers"]').textContent`)).includes(sentMultipart.contentType))
+    assert.ok((await renderer.evaluate(`Array.from(document.querySelectorAll('${visible} .exchange-headers-table .exchange-header-value'), cell => cell.textContent)`)).includes(sentMultipart.contentType))
     await click(`${visible} .response-view-tabs [role="tab"][id$="-trigger-payload"]`)
     const sentPreview = await renderer.evaluate(`document.querySelector('${visible} [aria-label="실행 당시 Request Body"] code').textContent`)
     assert.deepEqual(JSON.parse(sentPreview)[0].file, { name: path.basename(apiFile), size: attachment.size })
@@ -1073,7 +1073,7 @@ try {
     assert.equal(await renderer.evaluate(`document.querySelector('${visible} .url-input').value`), lostUrl)
     await input(`${visible} .url-input`, `http://127.0.0.1:${httpServer.address().port}/{{route}}`)
     await click(`${visible} .request-send`)
-    await wait(`document.querySelector('${visible} .response-metrics')?.textContent.includes('422')`)
+    await wait(`document.querySelector('${visible} .response-viewer [role="status"]')?.textContent === '실행 완료: 422'`)
     assert.deepEqual(receivedRequest, { url: '/preset', method: 'GET', authorized: true })
     assert.equal(await renderer.evaluate(`document.querySelector('${visible} .response-view-content[data-state="active"] .response-code').textContent`), '로컬 서버 원본 응답\n')
     assert.match(await renderer.evaluate(`document.querySelector('${visible} .response-body-format').textContent`), /텍스트.*text\/plain/)
@@ -1093,8 +1093,11 @@ try {
       await pressKey(key, key, keyCode)
       await wait(`document.activeElement.matches(${JSON.stringify(`${responseTabs}[aria-selected="true"]`)})
         && document.activeElement.textContent.trim()===${JSON.stringify(expected)}`)
+      if (expected === 'Headers') {
+        assert.equal(await renderer.evaluate(`Array.from(document.querySelectorAll('${visible} .exchange-headers-table tbody tr'))
+          .find(row => row.cells[0].textContent === '본문 크기')?.cells[1].textContent`), '2 B')
+      }
     }
-    assert.match(await renderer.evaluate(`document.querySelector('${visible} .response-metrics').textContent`), /본문 2 B/)
     const responseFile = path.join(root, 'download.bin')
     await main.evaluate(`(()=>{
       const {dialog}=process.mainModule.require('electron')

@@ -12,12 +12,11 @@ type Props = {
   entries: (Omit<ApiSaveHistory, 'request'> & { request: Pick<ApiSaveHistory['request'], 'method' | 'url'> })[]
   onRestore: (id: string) => void
   onClose: () => void
-  stored?: boolean
   busy?: boolean
   error?: string | null
 }
 
-export function ApiSaveHistoryDialog({ apiName, entries, onRestore, onClose, stored, busy, error }: Props) {
+export function ApiSaveHistoryDialog({ apiName, entries, onRestore, onClose, busy, error }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const selected = entries.find((entry) => entry.id === selectedId)
 
@@ -26,8 +25,7 @@ export function ApiSaveHistoryDialog({ apiName, entries, onRestore, onClose, sto
       <DialogContent className="api-save-history-dialog flex max-h-[85dvh] max-w-3xl flex-col overflow-hidden">
         <DialogTitle>{apiName} · 저장 이력</DialogTitle>
         <DialogDescription className="save-history-description text-xs">
-          당시 명세·문서·입력값을 현재 폼과 선택한 입력 세트에 적용합니다. 파일에 반영하려면 저장을 눌러 주세요.
-          {!stored && ' 샘플 이력은 새로고침하면 초기화됩니다.'}
+          이력을 선택하고 ‘되돌리기’를 누르면 해당 기록의 입력 데이터가 현재 편집 중인 입력 세트에 적용됩니다.
         </DialogDescription>
         {error && <p className="save-history-error text-sm text-error" role="alert">{error}</p>}
         <div className="save-history-list min-h-0 overflow-y-auto" role="group" aria-label="API 저장 이력">

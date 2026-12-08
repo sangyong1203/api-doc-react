@@ -55,7 +55,6 @@
 .body-hint { margin-top: 12px; }
 .response-viewer { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .response-heading { flex-wrap: wrap; }
-.response-metrics { display: flex; align-items: center; flex-wrap: wrap; flex-shrink: 0; gap: 8px; margin-bottom: 8px; }
 .response-section-divider { flex-shrink: 0; }
 .response-error { margin-top: 16px; }
 .response-view-tabs { flex: 1; min-height: 0; }
