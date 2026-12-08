@@ -45,6 +45,8 @@ test(`이전 저장 데이터 호환성 — ${baseline.source}`, async t => {
   const nextEditor = { ...originalEditor, activeApiId: originalEditor.openTabs[0].apiId }
   const apiId = baseline.preferences.activeApiId
   const appSettings = { payloadVersion: 1, theme: 'dark', lastWorkspace: baseline.local }
+  const compactHistory = structuredClone(baseline.history)
+  compactHistory.common.request.headers = compactHistory.common.request.headers.map(({ id, name }) => ({ id, name }))
 
   async function checkAndOpen(expectedEditor, expectedTheme) {
     const database = await openPersonalDatabase({ userData: directory, appVersion: 'compatibility-check' })
@@ -60,7 +62,7 @@ test(`이전 저장 데이터 호환성 — ${baseline.source}`, async t => {
       const list = await service.history(owner, { handle, apiId, beforeId: null, limit: 20 })
       assert.deepEqual(list.items.map(item => item.id), [baseline.historyId])
       const entry = await service.historyEntry(owner, { handle, apiId, historyId: baseline.historyId })
-      assert.deepEqual(JSON.parse(entry.json), baseline.history)
+      assert.deepEqual(JSON.parse(entry.json), compactHistory)
       const app = await database.personal.preferences({ scope: { kind: 'app' } })
       assert.deepEqual(JSON.parse(app.json), { ...appSettings, theme: expectedTheme })
       if (expectedTheme === 'dark') {
@@ -79,6 +81,7 @@ test(`이전 저장 데이터 호환성 — ${baseline.source}`, async t => {
   try {
     assert.equal(reopened.prepare('PRAGMA integrity_check').get().integrity_check, 'ok')
     assert.deepEqual(reopened.prepare('PRAGMA foreign_key_check').all(), [])
+    assert.deepEqual(JSON.parse(reopened.prepare('SELECT json FROM api_save_history WHERE id = ?').get(baseline.historyId).json), compactHistory)
   } finally {
     reopened.close()
   }

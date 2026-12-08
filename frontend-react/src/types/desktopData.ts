@@ -105,7 +105,7 @@ export type SharedValues = {
 export type SharedField = { id: string; name: string; type: import('../features/workspace/types.js').FieldType; required: boolean; description: string; arrayFormat?: 'repeat' | 'comma' }
 export type SharedApi = {
   formatVersion: 1; id: string; name: string; method: import('../features/workspace/types.js').HttpMethod; url: string
-  request: { path: SharedField[]; query: SharedField[]; headers: SharedField[]; variables?: SharedVariable[]; auth?: import('../features/workspace/types.js').RequestAuth; body: { format: import('../features/workspace/types.js').RequestBodyFormat; json: import('../features/workspace/types.js').BodyField[]; multipart: SharedField[]; urlencoded?: SharedField[] } }
+  request: { path: SharedField[]; query: SharedField[]; headers: Pick<SharedField, 'id' | 'name'>[]; variables?: SharedVariable[]; auth?: import('../features/workspace/types.js').RequestAuth; body: { format: import('../features/workspace/types.js').RequestBodyFormat; json: import('../features/workspace/types.js').BodyField[]; multipart: SharedField[]; urlencoded?: SharedField[] } }
   response: { success: import('../features/workspace/types.js').BodyField[]; errors: import('../features/workspace/types.js').ErrorResponseExample[] }
   documentation: { description: string; requestExample: string; responseExample: string }
   defaultPresetId: string
@@ -127,7 +127,7 @@ export type WorkspaceCommit = {
 /** 새 API와 복제본은 저장된 공유 데이터만 사용합니다. */
 export function managedApi(id: EntityId, presetId: EntityId, info: Pick<SharedApi, 'name' | 'method' | 'url'>, source?: SharedApi): SharedApi {
   if (source) {
-    return { ...source, ...info, id, defaultPresetId: source.defaultPresetId }
+    return { ...source, ...info, id, request: { ...source.request, headers: source.request.headers.map(({ id, name }) => ({ id, name })) } }
   }
   return { formatVersion: 1, id, ...info,
     request: { path: [], query: [], headers: [], body: { format: 'json', json: [], multipart: [] } },

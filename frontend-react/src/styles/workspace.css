@@ -58,6 +58,7 @@
 .request-body-content[data-state="active"] { display: flex; flex-direction: column; overflow: hidden; }
 .request-body-scroll { flex: 1; min-height: 0; overflow: auto; }
 .fields-table { min-width: 420px; table-layout: fixed; }
+.request-headers-table { min-width: 340px; }
 .field-action-cell { width: 48px; }
 .field-input { width: 100%; min-width: 0; }
 .body-hint { margin-top: 12px; }

@@ -12,7 +12,7 @@ export function createApiDocumentSheet(request: SampleRequest): ExcelSheet {
   const cell = (text: unknown, heading = false): ExcelCell => ({ text, style: heading ? headingStyle : cellStyle })
   function section(title: string) { data.push([{ text: title, style: sectionStyle, colspan: 4 }]) }
   function info(label: string, value: string) { data.push([cell(label, true), { ...cell(value), colspan: 3 }]) }
-  function parameterTable(title: string, key: 'pathParams' | 'queryParams' | 'headers' | 'multipartFields' | 'urlencodedFields') {
+  function parameterTable(title: string, key: 'pathParams' | 'queryParams' | 'multipartFields' | 'urlencodedFields') {
     section(title)
     data.push(['Parameter', 'Required', 'Type', 'Description'].map((text) => cell(text, true)))
     for (const field of request[key] ?? []) {
@@ -40,7 +40,9 @@ export function createApiDocumentSheet(request: SampleRequest): ExcelSheet {
   info('설명', request.documentation?.description ?? '')
   info('Request URL', request.url)
   info('HTTP Method', request.method)
-  parameterTable('Headers', 'headers')
+  section('Headers')
+  data.push([{ ...cell('Header', true), colspan: 4 }])
+  for (const { name } of request.headers) { data.push([{ ...cell(name), colspan: 4 }]) }
   parameterTable('Request · Path params', 'pathParams')
   parameterTable('Request · Query params', 'queryParams')
   if (request.bodyFormat === 'multipart') { parameterTable('Request · Multipart Form', 'multipartFields') }

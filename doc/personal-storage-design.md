@@ -142,6 +142,8 @@ v1 본문은 `{payloadVersion, common, selectedPreset: {id, name, values}}`다. 
 2. 기존 파일은 먼저 읽기 전용으로 열어 앱 식별·버전·migration 기록과 기본 무결성을 확인한다. 식별 불일치·알 수 없는 비어 있지 않은 version 0 DB·불일치 기록을 신규 DB로 초기화하지 않는다.
 3. 지원 버전이면 정상 연결로 전환하고 같은 식별·버전인지 재확인한 뒤 외래 키·WAL 설정을 확인한다. 상위 DB/payload 버전은 `DATABASE_VERSION_UNSUPPORTED`로 개인 데이터 쓰기를 차단한다. 이전 앱이 모르는 테이블/값을 덮어쓰지 않는다.
 
+요청 헤더가 있는 저장 이력의 헤더 정의는 `id`와 `name`으로 저장한다. 앱을 열 때 기존 이력에서 헤더의 `type`·`required`·`description`을 한 트랜잭션으로 정리하고 JSON 크기를 갱신한다. DB 및 payload 버전은 v1을 사용하며, 이 데이터 정리에는 별도 백업 파일을 생성하지 않는다.
+
 ### 업그레이드
 
 등록된 배포 스키마는 v1이다. [순차 migration 엔진](../frontend-react/electron/personal-data/personal-database-migrations.cts)의 소스 레지스트리에 검토된 다음 버전만 추가한다. 테스트의 v2·v3 fixture는 엔진 검증용이며 배포 DB 버전을 올리지 않는다. SQL·변환 함수·대상 버전은 Main/Renderer 요청으로 받지 않는다.

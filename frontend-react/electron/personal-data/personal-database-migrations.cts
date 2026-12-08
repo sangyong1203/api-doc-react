@@ -6,6 +6,7 @@ import type { BackupIdentity } from './personal-database-backup.cjs'
 import { createPersonalBackup, finishMigrationBackup, verifyPersonalContents } from './personal-database-backup.cjs'
 import { openPersonalDatabaseConnection, PERSONAL_SCHEMA } from './personal-database-schema.cjs'
 import type { PersonalSchema } from './personal-database-schema.cjs'
+import { validateHistory } from './personal-data-validation.cjs'
 
 export type PersonalMigration = {
   schema: PersonalSchema
@@ -13,6 +14,31 @@ export type PersonalMigration = {
   apply: (database: DatabaseSync) => void
 }
 export const PERSONAL_MIGRATIONS: readonly PersonalMigration[] = [{ schema: PERSONAL_SCHEMA, apply: () => {} }]
+
+/** v1 DDL은 유지하고, 이전 이력의 요청 헤더 JSON만 한 트랜잭션에서 정리합니다. */
+function compactHistoryHeaders(database: DatabaseSync): void {
+  const legacyEntries = database.prepare(`SELECT id FROM api_save_history AS history WHERE EXISTS (
+    SELECT 1 FROM json_each(history.json, '$.common.request.headers') AS header
+    WHERE json_type(header.value, '$.type') IS NOT NULL
+       OR json_type(header.value, '$.required') IS NOT NULL
+       OR json_type(header.value, '$.description') IS NOT NULL
+  )`)
+  if (!legacyEntries.get()) { return }
+  database.exec('BEGIN IMMEDIATE')
+  try {
+    const read = database.prepare('SELECT json, api_id FROM api_save_history WHERE id = ?')
+    const update = database.prepare('UPDATE api_save_history SET json = ?, byte_size = ? WHERE id = ?')
+    for (const { id } of legacyEntries.all()) {
+      const row = read.get(id)!
+      const { json } = validateHistory(row.json, String(row.api_id))
+      update.run(json, Buffer.byteLength(json, 'utf8'), id)
+    }
+    database.exec('COMMIT')
+  } catch (error) {
+    database.exec('ROLLBACK')
+    throw error
+  }
+}
 
 /** 현재는 v1만 등록돼 있습니다. 테스트용 상위 스키마도 같은 엔진을 거치며 배포 DB 버전을 올리지 않습니다. */
 export async function openMigratedPersonalDatabase(userData: string, appVersion: string, migrations: readonly PersonalMigration[] = PERSONAL_MIGRATIONS, backupIdentity?: BackupIdentity): Promise<DatabaseSync> {
@@ -35,7 +61,10 @@ export async function openMigratedPersonalDatabase(userData: string, appVersion:
       source = known
     } finally { inspection.close() }
     database = openPersonalDatabaseConnection(userData, appVersion, source.schema)
-    if (source.schema.version === migrations.length) { return database }
+    if (source.schema.version === migrations.length) {
+      if (migrations === PERSONAL_MIGRATIONS) { compactHistoryHeaders(database) }
+      return database
+    }
 
     // 백업 실패 시 migration을 시작하지 않습니다. 이후 실패한 백업은 pending으로 보존합니다.
     const directory = path.join(userData, 'backups')

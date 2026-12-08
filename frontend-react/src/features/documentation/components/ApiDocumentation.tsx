@@ -38,7 +38,7 @@ function Specification({ title, rows }: { title: string; rows: DocumentationRow[
 
 export function ApiDocumentation({ request }: { request: SampleRequest }) {
   const document = request.documentation ?? { description: '', requestExample: '', responseExample: '' }
-  function parameterRows(key: 'pathParams' | 'queryParams' | 'headers' | 'multipartFields' | 'urlencodedFields'): DocumentationRow[] {
+  function parameterRows(key: 'pathParams' | 'queryParams' | 'multipartFields' | 'urlencodedFields'): DocumentationRow[] {
     return (request[key] ?? []).map((field) => ({ ...DEFAULT_SPEC, ...request.schema?.fields[field.id], id: field.id, name: field.name, depth: 0, ...(key === 'pathParams' ? { required: true } : {}) }))
   }
   return <Card className="api-documentation min-h-0 flex-1 overflow-hidden">
@@ -48,7 +48,15 @@ export function ApiDocumentation({ request }: { request: SampleRequest }) {
         <article className="api-document-preview mx-auto w-full max-w-5xl space-y-7 py-3 text-sm">
           <header className="space-y-3"><h2 className="text-xl font-semibold">{request.name}</h2><div className="flex flex-wrap items-center gap-2"><HttpMethodBadge method={request.method} /><code className="break-all">{request.url}</code></div><p className="text-xs text-muted-foreground">작성 중인 API 문서 미리보기 · 변수 치환 전 주소 · 필수 Y / 선택 N</p></header>
           <section className="space-y-2"><h3 className="font-semibold">설명</h3>{document.description.trim() ? <p className="document-description whitespace-pre-wrap break-words">{document.description}</p> : <p className="text-muted-foreground">요청 편집기의 문서 탭에서 API 설명을 입력하세요.</p>}</section>
-          <Specification title="Headers" rows={parameterRows('headers')} />
+          <section className="document-header-names space-y-2">
+            <h3 className="font-medium">Headers</h3>
+            {request.headers.length > 0 ? <Table aria-label="Headers 문서">
+              <TableHeader><TableRow><TableHead>헤더 이름</TableHead></TableRow></TableHeader>
+              <TableBody>{request.headers.map(({ id, name }) => <TableRow key={id}>
+                <TableCell className="break-all font-mono">{name || '(이름 없음)'}</TableCell>
+              </TableRow>)}</TableBody>
+            </Table> : <p className="text-sm text-muted-foreground">등록된 요청 헤더가 없습니다.</p>}
+          </section>
           <section className="space-y-4">
             <h2 className="border-b pb-2 text-lg font-semibold">Request · 요청 명세</h2>
             <Specification title="Path params" rows={parameterRows('pathParams')} />

@@ -54,6 +54,9 @@ test('화면 저장 DTO는 선택 세트·공통 명세만 수정하고 비밀 �
     const encoded = encodeApiEdit(snapshot, edited, selected)
     assert.equal(encoded.url, edited.url)
     assert.ok(validateApiEdit(snapshot, JSON.stringify(encoded), encoded.id, selected))
+    assert.deepEqual(encoded.request.headers, old.request.headers.map(({ id, name }) => ({ id, name })))
+    assert.deepEqual(encoded.presets.find(preset => preset.id === selected).values.headers,
+      old.presets.find(preset => preset.id === selected).values.headers)
     for (const row of edited.queryParams) { assert.equal(encoded.presets.find(preset => preset.id === selected).values.query[row.id].value, row.value) }
     assert.deepEqual(encoded.presets.filter(preset => preset.id !== selected), old.presets.filter(preset => preset.id !== selected))
     assert.deepEqual(encoded.request.body, old.request.body)

@@ -172,6 +172,23 @@
         "description"
       ]
     },
+    "requestHeaderField": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/definitions/uuid" },
+        "name": { "$ref": "#/definitions/name" },
+        "type": { "enum": ["string", "number", "boolean"] },
+        "required": { "type": "boolean" },
+        "description": { "type": "string" }
+      },
+      "required": ["id", "name"],
+      "dependencies": {
+        "type": ["required", "description"],
+        "required": ["type", "description"],
+        "description": ["type", "required"]
+      }
+    },
     "queryField": {
       "type": "object",
       "additionalProperties": false,
@@ -394,7 +411,7 @@
         "headers": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/headerField"
+            "$ref": "#/definitions/requestHeaderField"
           }
         },
         "body": {

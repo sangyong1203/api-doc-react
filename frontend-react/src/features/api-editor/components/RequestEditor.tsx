@@ -32,14 +32,17 @@ type RequestFieldsProps = {
   specs?: Record<string, FieldSpec>
   path?: boolean
   query?: boolean
+  headers?: boolean
   onSpecChange?: (id: string, spec: FieldSpec) => void
   label: string
-  onAdd?: () => void
+  onAdd?: () => string | void
   addLabel?: string
   onChange: (fields: RequestField[]) => void
 }
 
-function RequestFields({ fields, specs = {}, path = false, query = false, onSpecChange, label, onAdd, addLabel = '키·값 추가', onChange }: RequestFieldsProps) {
+function RequestFields({ fields, specs = {}, path = false, query = false, headers = false, onSpecChange, label, onAdd, addLabel = '키·값 추가', onChange }: RequestFieldsProps) {
+  const newHeader = useRef<string | void>(undefined)
+
   function updateField(fieldId: string, patch: Partial<RequestField>) {
     onChange(fields.map((field) => field.id === fieldId ? { ...field, ...patch } : field))
   }
@@ -48,17 +51,20 @@ function RequestFields({ fields, specs = {}, path = false, query = false, onSpec
     <div className="request-fields">
       {onAdd && (
         <div className="response-field-actions mb-1 flex justify-end">
-          <Button className="response-add-field" variant="ghost" size="sm" onClick={onAdd}>
+          <Button className="response-add-field" variant="ghost" size="sm" onClick={() => {
+            const id = onAdd()
+            if (headers) { newHeader.current = id }
+          }}>
             <Plus aria-hidden="true" />{addLabel}
           </Button>
         </div>
       )}
       <div className="fields-table-frame overflow-hidden">
-        <Table className={onSpecChange ? `fields-table ${query ? 'min-w-[1080px]' : 'min-w-[900px]'} [&_input]:bg-transparent!` : "fields-table [&_input]:bg-transparent!"} aria-label={label}>
+        <Table className={onSpecChange ? `fields-table ${query ? 'min-w-[1080px]' : 'min-w-[900px]'} [&_input]:bg-transparent!` : `fields-table [&_input]:bg-transparent! ${headers ? 'request-headers-table' : ''}`} aria-label={label}>
           <TableHeader className="fields-table-header bg-muted/50">
             <TableRow>
               <TableHead className="field-action-cell"><span className="sr-only">사용</span></TableHead>
-              <TableHead>키</TableHead>
+              <TableHead className={headers ? 'w-[32%]' : undefined}>{headers ? '헤더 이름' : '키'}</TableHead>
               {onSpecChange && <><TableHead className="w-12 text-center">필수</TableHead><TableHead className="w-44">타입</TableHead></>}
               <TableHead className={query ? 'w-[40%]' : undefined}>값</TableHead>
               {onSpecChange && <TableHead>설명</TableHead>}
@@ -68,7 +74,7 @@ function RequestFields({ fields, specs = {}, path = false, query = false, onSpec
           <TableBody>
             {fields.map((field, index) => {
               const spec = { ...(specs[field.id] ?? DEFAULT_SPEC), ...(path ? { required: true } : {}) }
-              const error = field.enabled ? (query ? queryFieldError(field.value, spec) : fieldValueError(field.value, spec)) : null
+              const error = field.enabled && !headers ? (query ? queryFieldError(field.value, spec) : fieldValueError(field.value, spec)) : null
               return (
               <TableRow className="request-field-row [&>td]:align-top" key={field.id}>
                 <TableCell className="pt-4">
@@ -83,7 +89,13 @@ function RequestFields({ fields, specs = {}, path = false, query = false, onSpec
                   <Input
                     className="field-input"
                     aria-label={`${label} ${index + 1}행 키`}
-                    placeholder="Key"
+                    placeholder={headers ? '헤더 이름' : 'Key'}
+                    ref={headers ? (input) => {
+                      if (input && newHeader.current === field.id) {
+                        newHeader.current = undefined
+                        input.focus()
+                      }
+                    } : undefined}
                     value={field.name}
                     onChange={(event) => updateField(field.id, { name: event.target.value })}
                   />
@@ -98,8 +110,8 @@ function RequestFields({ fields, specs = {}, path = false, query = false, onSpec
                     className="field-input"
                     aria-invalid={Boolean(error)}
                     aria-label={`${label} ${index + 1}행 값`}
-                    placeholder={fieldPlaceholder(spec)}
-                    aria-required={spec.required}
+                    placeholder={headers ? '값' : fieldPlaceholder(spec)}
+                    aria-required={!headers && spec.required}
                     value={field.value}
                     onChange={(event) => updateField(field.id, { value: event.target.value })}
                   />
@@ -125,7 +137,7 @@ function RequestFields({ fields, specs = {}, path = false, query = false, onSpec
             )})}
             {fields.length === 0 && (
               <TableRow>
-                <TableCell className="request-fields-empty text-muted-foreground" colSpan={onSpecChange ? 7 : 4}>등록된 항목이 없습니다. 행을 추가해 입력하세요.</TableCell>
+                <TableCell className="request-fields-empty text-muted-foreground" colSpan={onSpecChange ? 7 : 4}>{headers ? '추가한 요청 헤더가 없습니다.' : '등록된 항목이 없습니다. 행을 추가해 입력하세요.'}</TableCell>
               </TableRow>
             )}
           </TableBody>
@@ -238,10 +250,12 @@ export function RequestEditor({ request, onChange, payloadPicker, documentationE
       return
     }
     const fieldKey = section === 'path' ? 'pathParams' : section === 'query' ? 'queryParams' : 'headers'
+    const id = crypto.randomUUID()
     onChange({
       ...request,
-      [fieldKey]: [...request[fieldKey], { id: crypto.randomUUID(), enabled: true, name: '', value: '' }],
+      [fieldKey]: [...request[fieldKey], { id, enabled: true, name: '', value: '' }],
     })
+    return id
   }
 
   function addErrorResponse() {
@@ -272,7 +286,7 @@ export function RequestEditor({ request, onChange, payloadPicker, documentationE
     const typeChanged = (request.schema?.fields[id]?.type ?? DEFAULT_SPEC.type) !== spec.type
     const clearValue = (fields: RequestField[]) => fields.map((field) => typeChanged && field.id === id ? { ...field, value: '' } : field)
     onChange({ ...request,
-      pathParams: clearValue(request.pathParams), queryParams: clearValue(request.queryParams), headers: clearValue(request.headers),
+      pathParams: clearValue(request.pathParams), queryParams: clearValue(request.queryParams),
       schema: { body: request.schema?.body ?? [], fields: { ...request.schema?.fields, [id]: spec } },
     })
   }
@@ -336,7 +350,7 @@ export function RequestEditor({ request, onChange, payloadPicker, documentationE
               <RequestFields fields={request.queryParams} query specs={request.schema?.fields} onSpecChange={changeSpec} label="Query params" onAdd={addField} addLabel="필드 추가" onChange={(queryParams) => onChange({ ...request, queryParams })} />
             </TabsContent>
             <TabsContent className="request-section-content" value="headers">
-              <RequestFields fields={request.headers} specs={request.schema?.fields} onSpecChange={changeSpec} label="Request headers" onAdd={addField} addLabel="필드 추가" onChange={(headers) => onChange({ ...request, headers })} />
+              <RequestFields fields={request.headers} headers label="Request headers" onAdd={addField} addLabel="헤더 추가" onChange={(headers) => onChange({ ...request, headers })} />
             </TabsContent>
             <TabsContent className="request-section-content request-body-content" value="response">
               <ViewTabs value={responseSection} onValueChange={setResponseSection} variant="button" label="응답 유형" className="response-definition-tabs min-h-0 flex-1"

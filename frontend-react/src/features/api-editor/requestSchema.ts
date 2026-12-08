@@ -311,6 +311,7 @@ export function validateRequest(request: SampleRequest): string | null {
       if (key === 'pathParams' && (!field.enabled || !field.value.trim())) { return 'Path params의 이름과 필수값을 확인하세요.' }
       if (!field.enabled) { continue }
       if (!field.name.trim()) { return '사용 중인 행의 키를 입력하세요.' }
+      if (key === 'headers') { continue }
       const error = key === 'queryParams' ? queryFieldError(field.value, spec) : fieldValueError(field.value, spec)
       if (error) { return `${field.name}: ${error}` }
     }

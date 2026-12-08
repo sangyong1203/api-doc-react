@@ -26,7 +26,7 @@ export function decodeFolderWorkspace(connection: WorkspaceConnection, snapshot:
   }
   const apis = new Map(snapshot.apis.map(doc => { const api = JSON.parse(doc.json) as StoredApi; return [api.id, api] }))
   let hasSecretRefs = false
-  const rows = (fields: Field[], cells: Record<string, Cell>): RequestField[] => fields.map(field => {
+  const rows = (fields: Pick<Field, 'id' | 'name'>[], cells: Record<string, Cell>): RequestField[] => fields.map(field => {
     const cell = cells[field.id]
     if (cell?.secretRef) { hasSecretRefs = true }
     return { id: field.id, name: field.name, enabled: cell?.enabled ?? true, value: cell?.value ?? '' }
@@ -34,7 +34,7 @@ export function decodeFolderWorkspace(connection: WorkspaceConnection, snapshot:
   const presetsByApi: Record<string, PayloadPreset[]> = {}, defaultPresets: Record<string, string> = {}
   const requests = order.map(id => {
     const api = apis.get(id)!
-    const fields = Object.fromEntries([...api.request.path, ...api.request.query, ...api.request.headers, ...api.request.body.multipart, ...(api.request.body.urlencoded ?? [])]
+    const fields = Object.fromEntries([...api.request.path, ...api.request.query, ...api.request.body.multipart, ...(api.request.body.urlencoded ?? [])]
       .map(field => [field.id, { type: field.type, required: field.required, description: field.description, queryArrayFormat: field.arrayFormat }]))
     presetsByApi[id] = api.presets.map(preset => {
       const bodyValues = Object.fromEntries(Object.entries(preset.values.body.fields).map(([id, value]) => {
@@ -110,7 +110,7 @@ export function encodeApiEdit(snapshot: WorkspaceSnapshot, request: SampleReques
     ...(request.presetVariables === undefined ? {} : { variables: request.presetVariables }),
     ...(request.urlencodedFields === undefined ? {} : { urlencoded: rows('URL 인코딩 폼', request.urlencodedFields, selected.values.urlencoded ?? {}) }) }
   return { formatVersion: 1, id: api.id, name: api.name, method: request.method, url: request.url,
-    request: { path: request.pathParams.map(row => spec(row, false, true)), query: request.queryParams.map(row => spec(row, true)), headers: request.headers.map(row => spec(row)),
+    request: { path: request.pathParams.map(row => spec(row, false, true)), query: request.queryParams.map(row => spec(row, true)), headers: request.headers.map(({ id, name }) => ({ id, name })),
       ...(request.apiVariables === undefined ? {} : { variables: request.apiVariables }),
       ...(request.auth === undefined ? {} : { auth: request.auth }),
       body: { format: request.bodyFormat ?? 'json', json: body.map(({ id, name, type, required, description, parentId }) => ({ id, name, type, required, description, parentId })), multipart: (request.multipartFields ?? []).map(row => spec(row)),

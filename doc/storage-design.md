@@ -88,6 +88,7 @@
 | `presets` | 순서가 있는 입력 세트 배열. 최소 한 세트 필요 |
 
 - 각 요청 필드에는 안정적인 ID를 부여한다. Path는 필수·사용 고정이며 Query·Headers·URL 인코딩 폼·multipart는 중복 키와 행 순서를 보존한다.
+- 요청 헤더 정의는 `id`와 `name`으로 저장한다. 이전 v1 파일의 `type`·`required`·`description`도 읽을 수 있으며 해당 API를 다시 저장하면 헤더 정의가 간소화된다. 헤더 값과 사용 여부는 입력 세트에 유지한다.
 - Body·성공 응답의 중첩 구조는 현재 `BodyField`의 `id`, `parentId`, `name`, `type`, `required`, `description` 관계를 유지한다. 부모 존재·순환·같은 부모의 중복 키를 검증한다.
 - 타입 표현은 현재 React의 `FieldType`을 기준으로 스키마에 열거한다. `file`은 multipart에만 허용한다.
 - 명세에는 실제 입력값·사용 여부를 중복 저장하지 않는다. 오류 응답의 본문 값과 문서 예시는 명세용 예시로 구분한다.

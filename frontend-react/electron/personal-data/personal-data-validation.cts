@@ -97,19 +97,25 @@ export function validatePreferences(json: unknown, kind: 'app' | 'workspace'): s
  * strict=true인 저장 이력은 확정 명세를 요구하며, 초안은 빈 이름·중복 편집 키를 보존합니다.
  * 두 경우 모두 ID 중복·부모 누락·순환·스칼라 자식은 거부합니다.
  */
-function fields(value: unknown, kind: 'path' | 'query' | 'headers' | 'body' | 'multipart', ids: Set<string>, strict: boolean): Field[] {
+function fields(value: unknown, kind: 'path' | 'query' | 'headers' | 'body' | 'multipart' | 'urlencoded', ids: Set<string>, strict: boolean): Field[] {
   const result = array(value).map(item => {
     const keys = kind === 'body' ? ['id', 'name', 'type', 'required', 'description', 'parentId']
       : kind === 'query' ? ['id', 'name', 'type', 'required', 'description', 'arrayFormat']
         : ['id', 'name', 'type', 'required', 'description']
-    const field = object(item, keys)
-    uuid(field.id); text(field.name); text(field.description)
+    const field = object(item, keys, kind === 'headers' ? ['id', 'name'] : keys)
+    uuid(field.id); text(field.name)
     requireData(!ids.has(field.id)); ids.add(field.id)
     if (strict) { requireData(field.name.trim().length > 0) }
+    if (kind === 'headers' && Object.keys(field).length === 2) {
+      return { id: field.id, name: field.name, description: '', required: false, type: 'string' }
+    }
+    text(field.description)
     requireData(typeof field.required === 'boolean' && (kind !== 'path' || field.required === true))
     choice(field.type, kind === 'body' ? BODY_TYPES : kind === 'query' ? [...SCALARS, 'string array', 'number array', 'boolean array'] : kind === 'multipart' ? [...SCALARS, 'file'] : SCALARS)
     if (kind === 'query') { choice(field.arrayFormat, ['repeat', 'comma']) }
     if (kind === 'body' && field.parentId !== null) { uuid(field.parentId) }
+    // 기존 헤더의 명세는 읽기만 허용하고 값 검증에는 적용하지 않습니다.
+    if (kind === 'headers') { return { id: field.id, name: field.name, description: '', required: false, type: 'string' } }
     return field as unknown as Field
   })
   if (kind !== 'body' || result.length === 0) { return result }
@@ -183,7 +189,7 @@ function common(value: unknown, strict: boolean, ids = new Set<string>()): Commo
   const requestSpec: RequestSpec = {
     path: fields(request.path, 'path', ids, strict), query: fields(request.query, 'query', ids, strict), headers: fields(request.headers, 'headers', ids, strict),
     body: { format: body.format, json: fields(body.json, 'body', ids, strict), multipart: fields(body.multipart, 'multipart', ids, strict),
-      urlencoded: fields(body.urlencoded === undefined ? [] : body.urlencoded, 'headers', ids, strict) },
+      urlencoded: fields(body.urlencoded === undefined ? [] : body.urlencoded, 'urlencoded', ids, strict) },
   }
   const response = object(data.response, ['success', 'errors'])
   fields(response.success, 'body', ids, strict)
@@ -298,5 +304,8 @@ export function validateHistory(json: unknown, apiId: string): { json: string; m
   uuid(selected.id); text(selected.name); requireData(selected.name.trim().length > 0 && selected.id !== apiId)
   const spec = common(data.common, true, new Set([apiId, selected.id]))
   values(selected.values, spec.request, true)
-  return { json: boundedJson(data, PERSONAL_LIMITS.record), method: spec.method, url: spec.url, presetId: selected.id, presetName: selected.name }
+  const commonData = data.common as JsonObject
+  const request = commonData.request as JsonObject
+  const compact = { ...data, common: { ...commonData, request: { ...request, headers: spec.request.headers.map(({ id, name }) => ({ id, name })) } } }
+  return { json: boundedJson(compact, PERSONAL_LIMITS.record), method: spec.method, url: spec.url, presetId: selected.id, presetName: selected.name }
 }

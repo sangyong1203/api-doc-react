@@ -21,8 +21,9 @@
 
 상태: **완료**
 
-- 현재: 요청 편집기의 메서드·URL·Path·Query·Headers를 기존 API 파일 저장 흐름으로 반영.
+- 현재: 요청 편집기의 메서드·URL·Path·Query·Headers를 API 파일에 저장. 요청 헤더 정의는 ID·이름만 저장하고 값·사용 여부는 입력 세트에서 관리.
 - 검증: macOS 개발 Electron의 [화면 회귀 검사](../../frontend-react/electron/scripts/workspace-smoke.mjs)에서 편집·저장 후 실제 JSON과 화면 재실행·폴더 재열기 결과를 대조. 같은 이름의 Query·Header 행이 각각 남고 순서·활성 여부·비활성 행의 값이 유지됨을 확인. 네이티브 폴더 선택 응답은 대체함.
+- 검증: 요청 헤더 단순화 후 macOS 개발 Electron에서 JSON·SQLite 저장 이력과 폴더 재열기 결과를 대조. 기존 v1 SQLite 테스트 데이터의 이력 변환과 공유 파일 호환성을 확인.
 
 ## 03.04 본문 형식 편집
 

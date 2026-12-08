@@ -5,6 +5,15 @@ import assert from 'node:assert/strict'
 import { getRequestBody, addBodyField, arrayPlaceholder, changeBodyFieldType, hasChildFields, createMultipartForm, describeMultipart, withDefaultBodyView, createRequestUrl, serializeQuery, queryFieldError, validateRequest, validateMultipart, fieldValueError, importBody, parseFieldValue, serializeBody, validateStructure } from './requestSchema.ts'
 import { applyPayload, copyPayload } from '../payload-presets/types.ts'
 
+test('요청 헤더는 기존 타입과 필수 설정의 영향을 받지 않고 활성 행의 이름을 검사한다', () => {
+  const header = { id: 'header', enabled: true, name: 'X-Example', value: 'text' }
+  const request = { headers: [header], pathParams: [], queryParams: [], bodyFormat: 'none',
+    schema: { fields: { header: { type: 'number', required: true, description: '' } }, body: [] } }
+  assert.equal(validateRequest(request), null)
+  assert.equal(validateRequest({ ...request, headers: [{ ...header, value: '' }] }), null)
+  assert.ok(validateRequest({ ...request, headers: [{ ...header, name: '' }] }))
+})
+
 test('JSON 구조와 0·false·null·배열 루트가 왕복 변환된다', () => {
   for (const data of [{ a: 0, b: false, c: null, list: [{ same: 1 }, { same: 2 }], empty: [] }, [1, 'text', false, null], false, 0, null, '']) {
     const imported = importBody(JSON.stringify(data), [])
