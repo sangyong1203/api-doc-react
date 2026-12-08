@@ -125,7 +125,6 @@ export function BodyEditor({ request, onChange, schemaOnly = false, hideToolbar 
           : format === 'json' && view === 'fields' && root && rootContainer && <Button className="body-add-field" variant="ghost" size="sm" onClick={() => add(root)}><Plus />{root.type === 'array' ? '항목 추가' : '필드 추가'}</Button>}
     </>}>
 
-    {!schemaOnly && format !== 'none' && (request.method === 'GET' || request.method === 'HEAD') && <p className="body-method-notice text-xs text-muted-foreground">GET·HEAD에서는 본문을 보내지 않습니다. 입력은 저장할 수 있습니다.</p>}
     {format === 'multipart' || format === 'urlencoded' ? <MultipartEditor request={request} onChange={onChange} urlencoded={format === 'urlencoded'} />
       : format === 'none' ? <p className="body-empty text-sm text-muted-foreground">본문을 사용하지 않습니다.</p>
       : format === 'text' ? <textarea className="body-text-input min-h-32 flex-1 resize-none rounded-md border bg-transparent p-3 font-mono text-sm" aria-label="요청 텍스트 본문"

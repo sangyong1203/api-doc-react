@@ -643,8 +643,8 @@ try {
   await input(`${visible} .body-text-input`, plainText)
   for (const method of ['GET', 'HEAD']) {
     await selectOption(`${visible} .method-select`, method)
-    await wait(`Boolean(document.querySelector('${visible} .body-method-notice'))`)
     const stored = await saveBody('text')
+    assert.equal(await renderer.evaluate(`Boolean(document.querySelector('${visible} .body-method-notice'))`), false)
     assert.equal(stored.saved.method, method)
     assert.equal(stored.values.text, plainText)
   }
