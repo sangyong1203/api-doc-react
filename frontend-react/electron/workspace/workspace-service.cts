@@ -150,6 +150,9 @@ export class WorkspaceService {
     this.assertOwner(owner)
     return this.connect(owner, root, await createWorkspaceFiles(root, name))
   }
+  assertWorkspaceHandle(owner: WorkspaceOwner, handle: unknown): asserts handle is string {
+    this.connection(owner, handle)
+  }
   async snapshot(owner: WorkspaceOwner, input: unknown) {
     const data = object(input, ['handle'])
     const item = this.connection(owner, data.handle)

@@ -270,6 +270,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
           onReviewRemote: () => setRemoteChangesOpen(true),
           onReviewLocal: () => setGitLocalReviewOpen(true),
         } : undefined}
+        mcpHandle={visible ? handle : undefined}
         gitAuth={visible && handle ? { handle, open: gitAuthOpen, onOpenChange: setGitAuthOpen } : undefined}
       />
       {visible && <WorkspaceToasts

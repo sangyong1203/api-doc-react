@@ -18,6 +18,15 @@ export function WorkspacePage() {
   const native = Boolean(window.apidocDesktop?.workspace)
   useAppCloseProtection(false, busy)
 
+  function selectWorkspace(id: string) {
+    if (id === selectedId) { return }
+    const handle = workspaces.find(item => item.id === selectedId)?.loaded?.connection.handle
+    if (handle) {
+      void window.apidocDesktop?.workspace.mcpConnection({ requestId: crypto.randomUUID(), payload: { handle, action: 'stop' } })
+    }
+    setSelectedId(id)
+  }
+
   async function folderAction(action: 'open' | 'create', name = ''): Promise<CreateWorkspaceResult> {
     const desktop = window.apidocDesktop?.workspace
     if (!desktop || pending.current) { return { status: 'failed', message: '폴더 연결을 진행할 수 없습니다. 잠시 후 다시 시도해 주세요.' } }
@@ -32,7 +41,7 @@ export function WorkspacePage() {
       const existing = workspaces.find(item => item.id === id)
       if (existing) {
         if (existing.loaded?.connection.handle !== connection.handle) { await desktop.release({ requestId: crypto.randomUUID(), payload: { handle: connection.handle } }) }
-        setSelectedId(id)
+        selectWorkspace(id)
       } else {
         try {
           const loaded = decodeFolderWorkspace(connection, snapshot)
@@ -42,7 +51,7 @@ export function WorkspacePage() {
           setWorkspaces(current => [...current, { ...loaded.workspace, loaded,
             editorPreferences: editor?.ok ? editor.data ?? undefined : undefined,
             editorPreferencesWarning: editor && !editor.ok ? `탭 설정을 불러오지 못했습니다. ${editor.error.message}` : undefined }])
-          setSelectedId(loaded.workspace.id)
+          selectWorkspace(loaded.workspace.id)
         } catch {
           await desktop.release({ requestId: crypto.randomUUID(), payload: { handle: connection.handle } })
           return { status: 'failed', message: '작업 공간의 화면 데이터를 구성할 수 없습니다.' }
@@ -81,7 +90,7 @@ export function WorkspacePage() {
             workspaces={workspaces}
             visible={workspace.id === selectedId}
             showSampleData={workspace.id === INITIAL_WORKSPACE.id}
-            onSelect={setSelectedId}
+            onSelect={selectWorkspace}
             onCreate={createWorkspace}
             onOpen={() => { void openWorkspace() }}
             native={native}

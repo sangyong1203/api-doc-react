@@ -7,6 +7,7 @@ import type { AppCloseState } from '../src/types/desktop.js'
 import { openPersonalDatabase } from './personal-data/personal-database.cjs'
 import type { PersonalDatabase } from './personal-data/personal-database.cjs'
 import { WorkspaceService, workspaceResult } from './workspace/workspace-service.cjs'
+import { WorkspaceMcp } from './workspace/workspace-mcp.cjs'
 import { WorkspaceWriter } from './workspace/workspace-writer.cjs'
 import { WorkspaceGitAuth } from './workspace/workspace-git-auth.cjs'
 import { WorkspaceError } from './workspace/workspace-format.cjs'
@@ -28,6 +29,7 @@ let pendingClose: { id: string; resolve: (state: AppCloseState | null) => void }
 let closeInProgress = false
 let personalDatabase: Promise<PersonalDatabase> | undefined
 let workspaceService: Promise<WorkspaceService> | undefined
+const workspaceMcp = new WorkspaceMcp()
 
 function getWorkspaceService(): Promise<WorkspaceService> {
   if (!workspaceService) {
@@ -68,7 +70,11 @@ function registerWorkspaceIpc() {
       const owner = { windowId: event.sender.id, frame: event.senderFrame! }
       return workspaceResult(request, trusted, async payload => {
         const service = await getWorkspaceService()
-        return service[operation](owner, payload)
+        const result = await service[operation](owner, payload)
+        if (operation === 'release' && payload && typeof payload === 'object' && 'handle' in payload && typeof payload.handle === 'string') {
+          workspaceMcp.stop(payload.handle)
+        }
+        return result
       })
     })
   }
@@ -79,6 +85,25 @@ function registerWorkspaceIpc() {
       return workspaceResult(request, trusted, async payload => (await getWorkspaceService())[operation](owner, payload))
     })
   }
+  ipcMain.handle('workspace:mcp-connection', (event, request: unknown) => {
+    const trusted = !closeInProgress && isTrustedIpcSender(event, mainWindow?.webContents ?? null, devUrl)
+    const owner = { windowId: event.sender.id, frame: event.senderFrame! }
+    return workspaceResult(request, trusted, async payload => {
+      if (!payload || typeof payload !== 'object' || Object.keys(payload).length !== 2 || !('handle' in payload)
+        || !('action' in payload) || (payload.action !== 'status' && payload.action !== 'start' && payload.action !== 'stop')) {
+        throw new WorkspaceError('INVALID_REQUEST')
+      }
+      const service: WorkspaceService = await getWorkspaceService()
+      const { handle, action } = payload
+      service.assertWorkspaceHandle(owner, handle)
+      if (action === 'stop') {
+        workspaceMcp.stop(handle)
+        return null
+      }
+      if (action === 'status') { return workspaceMcp.status(handle) }
+      return workspaceMcp.start(handle, () => service.snapshot(owner, { handle }))
+    })
+  })
   ipcMain.handle('http:execute', (event, request: unknown) => {
     const trusted = !closeInProgress && isTrustedIpcSender(event, mainWindow?.webContents ?? null, devUrl)
     const owner = { windowId: event.sender.id, frame: event.senderFrame! }
@@ -230,6 +255,7 @@ async function requestClose() {
       })
       if (result.response !== 1) { return }
     }
+    workspaceMcp.stop()
     await workspaceService?.then(service => service.drain()).catch(() => {})
     await personalDatabase?.then(database => database.close()).catch(() => {})
     exitApproved = true
@@ -251,7 +277,10 @@ function createWindow() {
   window.webContents.on('will-attach-webview', (event) => event.preventDefault())
   window.on('close', (event) => { if (!exitApproved) { event.preventDefault(); void requestClose() } })
   const ownerWindowId = window.webContents.id
-  const releaseHandles = () => { void workspaceService?.then(service => service.releaseOwner(ownerWindowId)).catch(() => {}) }
+  const releaseHandles = () => {
+    workspaceMcp.stop()
+    void workspaceService?.then(service => service.releaseOwner(ownerWindowId)).catch(() => {})
+  }
   window.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => { if (isMainFrame && !isInPlace) { releaseHandles() } })
   window.webContents.on('render-process-gone', releaseHandles)
   window.on('closed', () => { releaseHandles(); mainWindow = null })

@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { EnvironmentPicker } from '@/features/environments/components/EnvironmentPicker'
 import { GitAuthDialog } from '@/features/workspace/components/GitAuthDialog'
+import { WorkspaceMcpDialog } from '@/features/workspace/components/WorkspaceMcpDialog'
 import { WorkspacePicker } from '@/features/workspace/components/WorkspacePicker'
 
 type WorkspaceHeaderProps = {
@@ -17,10 +18,11 @@ type WorkspaceHeaderProps = {
     onReviewRemote: () => void
     onReviewLocal: () => void
   }
+  mcpHandle?: string
   gitAuth?: ComponentProps<typeof GitAuthDialog>
 }
 
-export function WorkspaceHeader({ workspacePicker, environmentPicker, localReviewTriggerRef, fileActions, gitAuth }: WorkspaceHeaderProps) {
+export function WorkspaceHeader({ workspacePicker, environmentPicker, localReviewTriggerRef, fileActions, gitAuth, mcpHandle }: WorkspaceHeaderProps) {
   return (
     <>
       <header className="workspace-header">
@@ -42,6 +44,7 @@ export function WorkspaceHeader({ workspacePicker, environmentPicker, localRevie
           </>
         )}
         {gitAuth && <GitAuthDialog key={gitAuth.handle} {...gitAuth} />}
+        {mcpHandle && <WorkspaceMcpDialog key={mcpHandle} handle={mcpHandle} />}
         <EnvironmentPicker {...environmentPicker} />
       </header>
       <Separator />

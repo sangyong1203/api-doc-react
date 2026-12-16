@@ -63,6 +63,17 @@ Windows PowerShell에서 실행 정책 때문에 `npm`이 차단되면 `npm.cmd`
 
 토큰이 만료되면 같은 화면에서 **인증 정보 교체**를 선택합니다. 사용을 중단하려면 **저장된 인증 정보 삭제**를 선택합니다. 현재 앱 내 Git 기능은 설치된 Git 실행 파일을 사용합니다. [Windows용 Git 번들 및 검증 현황](../doc/progress/08-git-sharing.md#0808-git-실행-환경인증-검증)
 
+### MCP로 Codex·Antigravity 연결
+
+PC 앱에서 작업 폴더를 연 뒤 작업 공간 헤더의 **MCP 연결 → 연결 켜기**를 선택합니다. 같은 PC에서 실행 중인 클라이언트에 표시된 주소와 연결 토큰을 설정합니다.
+
+- **Codex**에서 **Codex 설정 복사**를 누르고 `config.toml`에 붙여 넣습니다. **토큰 복사**로 얻은 값을 Codex 프로세스에 전달되는 `APIDOC_MCP_TOKEN` 환경 변수에 설정한 뒤 연결을 다시 불러옵니다. [Codex MCP 설정](https://developers.openai.com/codex/mcp)
+- **Antigravity IDE**에서 **MCP Servers → Manage MCP Servers → View raw config**를 열고, **Antigravity 설정 복사**로 얻은 `apidoc` 항목을 개인 `mcp_config.json`의 `mcpServers`에 추가합니다. 복사한 설정에는 연결 토큰이 포함됩니다. [Antigravity MCP 설정](https://antigravity.google/docs/mcp/)
+
+연결 후 에이전트에 “APIDoc에 저장된 API 목록을 조회해 줘”라고 요청하면 `list_apis`로 API와 환경·입력 세트의 이름을 조회할 수 있습니다. 소스 분석 결과 등록과 API 테스트는 후속 기능입니다.
+
+작업 공간을 전환하거나 앱을 닫으면 연결이 해제됩니다. 연결을 다시 켤 때는 주소와 토큰이 새로 발급되므로 클라이언트 설정도 갱신합니다. 연결 상태와 검증 범위는 [MCP 진행 현황](../doc/progress/12-mcp.md)을 참고하세요.
+
 ### 저장 실패와 복구
 
 - 저장 응답을 확인할 수 없으면 **저장** 버튼으로 기존 작업 상태를 확인합니다. 파일이 이미 저장됐을 수 있으므로 결과를 확인한 뒤 다음 편집을 저장합니다.
