@@ -1,0 +1,168 @@
+# APIDoc MCP 연결·도구 계약
+
+관련 기능 [12. MCP 기반 API 등록·테스트](plan.md#12-mcp-기반-api-등록테스트) · [개발 진행 현황](progress.md)
+
+## 연결과 승인
+
+- Electron Main이 사용자 활성화 시 `127.0.0.1`에만 Streamable HTTP `/mcp`를 연다. 클라이언트는 MCP 초기화 후 `tools/list`로 도구를 발견한다. 첫 연결 구현은 [MCP TypeScript SDK](https://ts.sdk.modelcontextprotocol.io/) 채택 방향으로 설계한다. 사용 버전과 Electron 호환성을 확인하고 의존성 추가 승인을 받은 후 설치한다.
+- 연결 토큰은 HTTP `Authorization: Bearer …`로 전달한다. Main에서 Host, 요청에 Origin이 있으면 Origin, 토큰, 연결된 작업 공간을 검증한다. 연결 권한은 해제·앱 종료·작업 공간 전환 시 무효화한다. 공유 파일과 로그에서 토큰을 제외한다.
+- 연결 상태와 클라이언트 설정 복사는 기존 앱 설정에 배치한다. 등록 미리보기와 실행 승인은 현재 작업 공간 창에서 표시하는 방향으로 구현 전에 화면 구성을 확인한다.
+- 소스는 에이전트가 자신의 프로젝트에서 읽는다. APIDoc에는 구조화된 명세와 프로젝트 상대 경로·줄 번호를 전달한다. 명세가 있으면 OpenAPI 3.1을 사용하고 소스와 비교한다.
+
+## 공통 계약
+
+- 입력·출력은 JSON Schema로 선언하고 Main에서 검증한다. 도구 결과는 `structuredContent`에 담고, 같은 JSON을 텍스트 콘텐츠로도 제공한다.
+- 성공은 `{ "ok": true, "data": {} }`, 도구 오류는 `{ "ok": false, "error": { "code": "...", "message": "..." } }`를 반환한다. 도구 오류에는 `isError: true`를 설정한다. 연결 인증 실패는 HTTP 계층에서 처리한다.
+- `collectionId`, `apiId`, `environmentId`, `presetId`는 APIDoc에 저장된 ID다. `previewId`, `candidateId`, `approvalId`는 연결된 작업 공간과 호출 목적에 묶인다. 에이전트는 연결된 작업 공간의 데이터만 조회·선택할 수 있다.
+
+## 도구별 입력·출력
+
+| 도구 | 입력 | 성공 결과 | 대표 실패 |
+| --- | --- | --- | --- |
+| `list_apis` | 선택 `collectionId` | 컬렉션 ID·이름, API ID·이름·메서드·경로, 선택 가능한 환경·payload 세트의 ID·이름 | `NOT_FOUND` |
+| `preview_import` | `collectionId`, `candidates` | `previewId`, 후보별 상태 `new/changed/unchanged/conflict`, 기존 API ID와 변경 필드·확인 필요 항목 | `INVALID_INPUT`, `NOT_FOUND` |
+| `apply_import` | `previewId` | 승인 대기 `pending_approval` 또는 저장 완료 `applied`와 반영된 API ID | `PREVIEW_EXPIRED`, `CONFLICT`, `APPROVAL_DENIED` |
+| `run_api_test` | `apiId`, `environmentId`, 선택 `presetId`, `expect`, 선택 `approvalId` | 승인 대기와 `approvalId` 또는 실행 완료와 HTTP 상태·소요 밀리초·검증 결과 | `DESTINATION_DENIED`, `MISSING_VALUE`, `TIMEOUT`, `APPROVAL_DENIED` |
+
+- 후보는 `method`, `path`, `name`, `parameters`, `responses`, `source`를 포함한다. 선택 필드는 `requestBody`와 `reviewNotes`다. 파라미터는 `in`(`path/query/header`), `name`, `required`, `type`을 사용한다. 본문과 응답은 미디어 타입과 근거가 있는 스키마를 담는다. 불확실한 항목은 `reviewNotes`에 적는다.
+- 미리보기는 저장 파일의 기대 해시를 보관한다. 앱에서 사용자가 선택·승인한 항목만 기존 저장 서비스를 통해 반영한다. 대기 중인 동일 `previewId`의 재호출은 기존 승인 요청을 조회한다. 반영 완료 후 재호출은 같은 결과를 반환한다. 승인 대기 이후 파일이나 미저장 상태가 변경되면 적용 전에 다시 검사한다.
+- 실행 시 환경과 저장된 입력 세트로 구성한 최종 목적지를 검사한다. 상태 변경 요청의 승인은 요청 구성과 연결에 묶어 한 번만 소비한다. 완료된 실행의 승인 ID로 재호출하면 기존 결과를 반환한다. 승인 대기 상태에서는 요청을 전송하지 않는다.
+- 첫 검증 조건은 기대 HTTP 상태, JSON Pointer로 지정한 필드 존재 여부와 타입이다. HTTP 응답을 수신했지만 조건이 어긋나면 실행 완료 결과에 실패한 검증 조건을 담는다. 응답 본문·헤더·인증값은 기본 결과에서 제외한다.
+
+### 요청·결과 예시
+
+```json
+{
+  "collectionId": "11111111-1111-4111-8111-111111111111",
+  "candidates": [{
+    "method": "GET",
+    "path": "/orders/{orderId}",
+    "name": "주문 조회",
+    "parameters": [
+      {"in":"path","name":"orderId","required":true,"type":"string"},
+      {"in":"query","name":"includeItems","required":false,"type":"boolean"}
+    ],
+    "responses": [
+      {"status":200,"mediaType":"application/json","schema":{"type":"object","properties":{"id":{"type":"string"},"items":{"type":"array"}}}},
+      {"status":404,"mediaType":"application/json","schema":{"type":"object","properties":{"error":{"type":"string"}}}}
+    ],
+    "source": {"file":"orders-server.mjs","line":8}
+  }]
+}
+```
+
+| 호출 | 요청 예시 | 결과 예시 |
+| --- | --- | --- |
+| `list_apis` | `{}` | 선택 가능한 컬렉션과 개발 환경 목록. 빈 컬렉션의 API 목록은 `[]` |
+| `preview_import` | 위 JSON | `{previewId: "p1", items: [{candidateId: "c1", status: "new"}]}` |
+| `apply_import` | `{previewId: "p1"}` | 승인 전 `{status: "pending_approval"}`, 승인 후 `{status: "applied", apiIds: […]}` |
+| `run_api_test` | 등록된 API ID와 개발 환경·입력 세트 ID, `expect: {status: 200, fields: [{pointer: "/items", type: "array"}]}` | `{status: "completed", statusCode: 200, durationMs: 12, passed: true, checks: […]}` |
+
+미리보기 이후 파일이 변경된 예시 `{"ok":false,"error":{"code":"CONFLICT","message":"작업 공간이 변경되었습니다. 미리보기를 다시 생성하세요."}}`.
+
+## 최초 검증 샘플
+
+프레임워크 없이 Node.js 내장 HTTP 서버를 사용한다. Codex와 Antigravity의 소스 분석과 MCP 연결을 외부 패키지 설치 없이 검증할 수 있다. OpenAPI 경로는 동일한 API 계약을 OpenAPI 3.1.0으로 준비해 소스 기반 결과와 비교한다.
+
+아래 내용을 별도 테스트 프로젝트의 `orders-server.mjs`로 저장하고 `node orders-server.mjs`로 실행한다. APIDoc 개발 환경의 `baseUrl`은 `http://127.0.0.1:4319`로 설정한다.
+
+```js
+import { createServer } from 'node:http'
+
+const orders = new Map([['demo-1', { id: 'demo-1', items: ['book'] }]])
+
+createServer(async (request, response) => {
+  const url = new URL(request.url, 'http://127.0.0.1:4319')
+  const match = /^\/orders\/([a-z0-9-]+)$/.exec(url.pathname)
+  if (request.method === 'GET' && match) {
+    const order = orders.get(match[1])
+    const includeItems = url.searchParams.get('includeItems') === 'true'
+    const result = order ? { id: order.id, items: includeItems ? order.items : [] } : { error: 'Order not found' }
+    response.writeHead(order ? 200 : 404, { 'Content-Type': 'application/json' }).end(JSON.stringify(result))
+    return
+  }
+
+  if (request.method === 'POST' && url.pathname === '/orders') {
+    try {
+      let body = ''
+      for await (const chunk of request) {
+        body += chunk
+        if (body.length > 4096) {
+          response.writeHead(413).end()
+          return
+        }
+      }
+      const { item } = JSON.parse(body)
+      if (typeof item !== 'string' || !item.trim()) {
+        response.writeHead(400).end()
+        return
+      }
+      const order = { id: `demo-${orders.size + 1}`, items: [item] }
+      orders.set(order.id, order)
+      response.writeHead(201, { 'Content-Type': 'application/json' }).end(JSON.stringify(order))
+    } catch {
+      response.writeHead(400).end()
+    }
+    return
+  }
+
+  response.writeHead(404).end()
+}).listen(4319, '127.0.0.1')
+```
+
+| 시나리오 | 기대 결과 |
+| --- | --- |
+| `GET /orders/demo-1?includeItems=true` | 200, `/items`는 배열 |
+| `GET /orders/unknown` | 404, `/error`는 문자열 |
+| `POST /orders`에 `{"item":"pen"}` 전송 | 앱 승인 전에는 전송 대기. 승인 후 201, `/id`는 문자열 |
+| 같은 명세로 재등록 | 동일 항목으로 표시하고 기존 API ID 유지 |
+| 미리보기 이후 API 파일 수정 | 최신 명세로 미리보기 재생성 필요 |
+
+### OpenAPI 비교 입력
+
+다음 내용을 샘플 프로젝트의 `openapi.yaml`로 저장해 사용한다. 소스 기반 후보와 메서드·경로·파라미터·응답 코드가 일치하는지 비교한다.
+
+```yaml
+openapi: 3.1.0
+info: {title: Orders fixture, version: 1.0.0}
+paths:
+  /orders/{orderId}:
+    get:
+      parameters:
+        - {name: orderId, in: path, required: true, schema: {type: string}}
+        - {name: includeItems, in: query, schema: {type: boolean}}
+      responses:
+        '200':
+          description: 주문 조회 성공
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Order'}
+        '404':
+          description: 주문 없음
+          content:
+            application/json:
+              schema: {type: object, properties: {error: {type: string}}}
+  /orders:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [item], properties: {item: {type: string}}}
+      responses:
+        '201':
+          description: 주문 생성 성공
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Order'}
+        '400': {description: 잘못된 주문 입력}
+        '413': {description: 입력 크기 초과}
+components:
+  schemas:
+    Order:
+      type: object
+      required: [id, items]
+      properties:
+        id: {type: string}
+        items: {type: array, items: {type: string}}
+```
