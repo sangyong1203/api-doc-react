@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv'
 import type { JsonSchemaType } from '@modelcontextprotocol/sdk/validation'
 import type { McpPreview, McpPreviewChange, SharedApi, WorkspaceSnapshot } from '../../src/types/desktopData.js'
-import type { BodyField } from '../../src/features/workspace/types.js'
+import type { BodyField, HttpMethod } from '../../src/features/workspace/types.js'
 
 export const collectionIdPattern = '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
 const schemaObject = { type: 'object' } as const
@@ -50,8 +50,8 @@ export const previewInputSchema = {
   },
 } satisfies JsonSchemaType
 
-type Candidate = {
-  method: string
+export type Candidate = {
+  method: HttpMethod
   path: string
   name: string
   parameters: { in: 'path' | 'query' | 'header'; name: string; type: string; required: boolean }[]
@@ -60,14 +60,14 @@ type Candidate = {
   source: { file: string; line: number }
   reviewNotes?: string[]
 }
-type PreviewInput = { collectionId: string; candidates: Candidate[] }
+export type PreviewInput = { collectionId: string; candidates: Candidate[] }
 const validate = new AjvJsonSchemaValidator().getValidator<PreviewInput>(previewInputSchema)
 
-function pathTemplate(path: string) {
+export function pathTemplate(path: string) {
   return path.replace(/\{\{([^{}]+)\}\}/g, '{$1}')
 }
 
-function routeKey(method: string, path: string) {
+export function routeKey(method: string, path: string) {
   return `${method} ${pathTemplate(path).replace(/\{[^{}]+\}/g, '{}')}`
 }
 
@@ -81,6 +81,10 @@ function fieldLabel(type: string, required: boolean) {
 
 function addSavedFields(target: Map<string, string>, section: string, fields: BodyField[], parent: string | null = null, prefix = '') {
   for (const field of fields.filter(field => field.parentId === parent)) {
+    if (field.parentId === null && field.name === '$' && field.type === 'object') {
+      addSavedFields(target, section, fields, field.id, prefix)
+      continue
+    }
     const path = prefix + '/' + field.name.replace(/~/g, '~0').replace(/\//g, '~1')
     target.set(section + path, fieldLabel(field.type, field.required))
     addSavedFields(target, section, fields, field.id, path)
@@ -120,8 +124,8 @@ function addParameter(target: Map<string, string>, location: string, name: strin
   target.set(key, previous ? `${previous}, ${value}` : value)
 }
 
-function savedDetails(api: SharedApi, path: string | null) {
-  const details = new Map<string, string>([['이름', api.name], ['경로', path ? pathTemplate(path) : '확인 필요']])
+export function savedDetails(api: SharedApi, path: string | null) {
+  const details = new Map<string, string>([['이름', api.name], ['메서드', api.method], ['경로', path ? pathTemplate(path) : '확인 필요']])
   for (const location of ['path', 'query'] as const) {
     for (const field of api.request[location]) { addParameter(details, location, field.name, fieldLabel(field.type, field.required)) }
   }
@@ -148,7 +152,7 @@ function savedDetails(api: SharedApi, path: string | null) {
 }
 
 function candidateDetails(candidate: Candidate, notes: Set<string>) {
-  const details = new Map<string, string>([['이름', candidate.name], ['경로', pathTemplate(candidate.path)]])
+  const details = new Map<string, string>([['이름', candidate.name], ['메서드', candidate.method], ['경로', pathTemplate(candidate.path)]])
   for (const parameter of candidate.parameters) {
     if (parameter.in === 'header' && (parameter.type !== 'string' || parameter.required)) {
       notes.add(`헤더 ${parameter.name}의 타입과 필수 여부를 확인하세요.`)
@@ -162,12 +166,15 @@ function candidateDetails(candidate: Candidate, notes: Set<string>) {
   for (const response of candidate.responses) {
     const section = `응답 ${response.status}`
     details.set(section, response.mediaType ?? '명세 등록됨')
-    if (response.schema) { addSchemaFields(details, section, response.schema, notes) }
+    if (response.schema) {
+      addSchemaFields(details, section, response.schema, notes)
+      if (response.status >= 400) { notes.add(`${section}은 상태 코드만 반영합니다. 기존 응답 예시는 유지합니다.`) }
+    }
   }
   return details
 }
 
-function changesBetween(before: Map<string, string>, after: Map<string, string>): McpPreviewChange[] {
+export function changesBetween(before: Map<string, string>, after: Map<string, string>): McpPreviewChange[] {
   return [...new Set([...before.keys(), ...after.keys()])].flatMap(field => {
     const previous = before.get(field) ?? null
     const proposed = after.get(field) ?? null

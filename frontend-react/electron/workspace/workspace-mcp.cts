@@ -1,13 +1,28 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import type { McpConnection, McpPreview, WorkspaceSnapshot } from '../../src/types/desktopData.js'
+import type { McpConnection, McpImportApproval, McpImportDecision, McpPreview, PutDocument, WorkspaceSnapshot } from '../../src/types/desktopData.js'
 import { WorkspaceError } from './workspace-format.cjs'
 
-import { collectionIdPattern, createPreview, parsePreviewInput, previewInputSchema } from './workspace-mcp-preview.cjs'
+import { collectionIdPattern, createPreview, parsePreviewInput, previewInputSchema, type PreviewInput } from './workspace-mcp-preview.cjs'
+
+import { importInputSchema, parseImportInput, prepareImport, type ImportPlan } from './workspace-mcp-import.cjs'
+import { stableJson } from './workspace-write-files.cjs'
+
+type SaveImport = (operationId: string, revision: WorkspaceSnapshot['revision'], changes: PutDocument[]) => Promise<void>
+type ImportProposal = ImportPlan & { fingerprint: string; operationId: string }
+type ActiveConnection = {
+  handle: string
+  server: ReturnType<typeof createServer>
+  connection: McpConnection
+  preview?: McpPreview
+  input?: PreviewInput
+  saveImport?: SaveImport
+  proposals: Map<string, ImportProposal>
+}
 
 function result(value: Record<string, unknown>, isError = false) {
   return { structuredContent: value, content: [{ type: 'text' as const, text: JSON.stringify(value) }], isError }
@@ -53,7 +68,7 @@ function listApis(snapshot: WorkspaceSnapshot, collectionId?: string) {
 }
 
 export class WorkspaceMcp {
-  private active?: { handle: string; server: ReturnType<typeof createServer>; connection: McpConnection; preview?: McpPreview }
+  private active?: ActiveConnection
 
   status(handle: string): McpConnection | null {
     return this.active?.handle === handle && this.active.connection.url ? this.active.connection : null
@@ -61,6 +76,36 @@ export class WorkspaceMcp {
 
   preview(handle: string): McpPreview | null {
     return this.active?.handle === handle ? this.active.preview ?? null : null
+  }
+
+  async decide(input: McpImportDecision): Promise<McpImportApproval> {
+    const active = this.active
+    const proposal = active?.proposals.get(input.previewId)
+    if (!active || active.handle !== input.handle || active.preview?.previewId !== input.previewId || !proposal) {
+      throw new WorkspaceError('FILE_CONFLICT', '최신 등록 미리보기를 다시 확인해 주세요.')
+    }
+    const approval = proposal.approval
+    if (approval.status !== 'pending_approval') { return approval }
+    if (!input.approve) {
+      approval.status = 'rejected'
+      return approval
+    }
+    if (!active.saveImport || approval.issues.length) {
+      throw new WorkspaceError('INVALID_REQUEST', '반영을 막는 항목을 확인하고 미리보기를 다시 보내 주세요.')
+    }
+    if (approval.selections.some(item => item.action === 'update' && input.dirtyApiIds.includes(item.apiId))) {
+      throw new WorkspaceError('FILE_CONFLICT', '선택한 API에 미저장 편집이 있습니다. 편집을 저장하거나 취소한 뒤 다시 확인해 주세요.')
+    }
+    approval.status = 'applying'
+    try {
+      await active.saveImport(proposal.operationId, active.preview.revision, proposal.changes)
+      approval.status = 'applied'
+      approval.apiIds = approval.selections.map(item => item.apiId)
+    } catch (error) {
+      approval.status = 'failed'
+      approval.error = error instanceof WorkspaceError ? error.message : '저장을 완료하지 못했습니다. 작업 폴더 상태를 확인해 주세요.'
+    }
+    return approval
   }
 
   stop(handle?: string): void {
@@ -75,7 +120,7 @@ export class WorkspaceMcp {
   }
 
   /** readSnapshot은 연결된 창과 핸들을 매 호출마다 검증하여 저장 파일을 다시 읽습니다. */
-  async start(handle: string, readSnapshot: () => Promise<WorkspaceSnapshot>): Promise<McpConnection> {
+  async start(handle: string, readSnapshot: () => Promise<WorkspaceSnapshot>, saveImport?: SaveImport): Promise<McpConnection> {
     const existing = this.status(handle)
     if (existing) { return existing }
     if (this.active?.handle === handle) { throw new WorkspaceError('BUSY') }
@@ -138,9 +183,52 @@ export class WorkspaceMcp {
             error: { type: 'object', required: ['code', 'message'] },
           } },
           annotations: { openWorldHint: false, destructiveHint: false },
+        }, {
+          name: 'apply_import',
+          description: "Submit the user's add/update decisions for the latest preview, then ask them to approve in APIDoc. Provide candidateId and action for each selected API, and the exact existing apiId for updates. Omit selections to check the same request after approval. Never infer an ambiguous target.",
+          inputSchema: importInputSchema,
+          annotations: { openWorldHint: false, destructiveHint: false },
         }],
       }))
       mcp.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+        if (params.name === 'apply_import') {
+          const parsed = parseImportInput(params.arguments)
+          if (!parsed.valid) { return failure('INVALID_INPUT', parsed.errorMessage) }
+          const { previewId, selections } = parsed.data
+          const active = this.active
+          if (!active || active.connection !== connection) { return failure('WORKSPACE_NOT_OPEN', 'Connection ended.') }
+          const fingerprint = selections ? stableJson([...selections].sort((a, b) => a.candidateId.localeCompare(b.candidateId))) : ''
+          const prior = active.proposals.get(previewId)
+          if (prior) {
+            if (fingerprint && prior.fingerprint !== fingerprint) { return failure('SELECTION_CHANGED', 'Generate a new preview to change submitted selections.') }
+            return result({ ok: true, data: prior.approval })
+          }
+          const { preview, input } = active
+          if (!preview || preview.previewId !== previewId || !input) { return failure('PREVIEW_EXPIRED', 'Generate a new preview.') }
+          if (!selections?.length) { return failure('INVALID_INPUT', 'Provide add or update selections on the first call.') }
+          try {
+            const snapshot = await readSnapshot()
+            if (this.active !== active || active.preview !== preview) { return failure('PREVIEW_EXPIRED', 'Generate a new preview.') }
+            const submitted = active.proposals.get(previewId)
+            if (submitted) {
+              return submitted.fingerprint === fingerprint ? result({ ok: true, data: submitted.approval })
+                : failure('SELECTION_CHANGED', 'Selections were already submitted.')
+            }
+            const plan = prepareImport(snapshot, preview, input, selections, requestPath)
+            if (active.proposals.size >= 50) {
+              const expired = [...active.proposals].find(([, item]) => item.approval.status !== 'applying')
+              if (expired) { active.proposals.delete(expired[0]) }
+            }
+            active.proposals.set(previewId, { ...plan, fingerprint, operationId: randomUUID() })
+            preview.approval = plan.approval
+            return result({ ok: true, data: plan.approval })
+          } catch (error) {
+            if (error instanceof WorkspaceError) {
+              return failure(error.code === 'FILE_CONFLICT' ? 'CONFLICT' : error.code, error.message)
+            }
+            return failure('WORKSPACE_UNAVAILABLE', 'Saved workspace could not be read.')
+          }
+        }
         if (params.name === 'preview_import') {
           const parsed = parsePreviewInput(params.arguments)
           if (!parsed.valid) { return failure('INVALID_INPUT', parsed.errorMessage) }
@@ -152,7 +240,10 @@ export class WorkspaceMcp {
             const preview = createPreview(snapshot, parsed.data, requestPath)
             if (!preview) { return failure('NOT_FOUND', 'Collection not found.') }
             if (requestNumber !== previewRequest) { return failure('PREVIEW_SUPERSEDED', 'A newer preview was requested.') }
+            const previous = active.preview?.approval
+            if (previous?.status === 'pending_approval') { previous.status = 'rejected' }
             active.preview = preview
+            active.input = parsed.data
             const counts = { new: 0, changed: 0, unchanged: 0, conflict: 0 }
             for (const item of preview.items) { counts[item.status]++ }
             return result({ ok: true, data: { ...preview, counts } })
@@ -209,7 +300,7 @@ export class WorkspaceMcp {
       }
     })
     server.requestTimeout = 10_000
-    this.active = { handle, server, connection }
+    this.active = { handle, server, connection, saveImport, proposals: new Map() }
     try {
       await new Promise<void>((resolve, reject) => {
         server.once('error', reject)

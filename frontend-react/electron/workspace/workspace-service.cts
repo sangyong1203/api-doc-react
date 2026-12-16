@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { CommitStatus, CommittedWorkspace, DesktopDataApi, DesktopResult, EditorPreferences, SharedApi, WorkspaceCommit, WorkspaceConnection, WorkspaceSelection, WorkspaceSnapshot } from '../../src/types/desktopData.js'
+import type { CommitStatus, CommittedWorkspace, DesktopDataApi, DesktopResult, EditorPreferences, PutDocument, SharedApi, WorkspaceCommit, WorkspaceConnection, WorkspaceSelection, WorkspaceSnapshot } from '../../src/types/desktopData.js'
 import { managedApi } from '../../src/types/desktopData.js'
 import type { PersonalDatabase } from '../personal-data/personal-database.cjs'
 import { PersonalDatabaseError } from '../personal-data/personal-database-contract.cjs'
@@ -513,6 +513,18 @@ export class WorkspaceService {
     void task.finally(() => this.writes.delete(task)).catch(() => {})
     return task
   }
+  /** MCP에서 구성한 미리보기 변경에만 사용합니다. 고정 IPC로 원문 파일 쓰기를 노출하지 않습니다. */
+  async commitMcpImport(owner: WorkspaceOwner, handle: string, operationId: string, expectedRevision: WorkspaceSnapshot['revision'], changes: PutDocument[]): Promise<void> {
+    const item = this.connection(owner, handle)
+    if (!this.writer) { throw new WorkspaceError('WORKSPACE_NOT_OPEN') }
+    const task = changes.length ? this.writer.commit({ root: item.root, ...item.connection }, { operationId, expectedRevision, changes })
+      : this.snapshot(owner, { handle }).then(snapshot => {
+        if (snapshot.revision !== expectedRevision) { throw new WorkspaceError('FILE_CONFLICT') }
+      })
+    this.writes.add(task)
+    try { await task } finally { this.writes.delete(task) }
+  }
+
   private async save(owner: WorkspaceOwner, input: unknown): Promise<CommittedWorkspace> {
     const data = object(input, ['handle', 'operationId', 'expectedRevision', 'selectedPresetId', 'presetManagement', 'apiManagement', 'environmentManagement', 'changes'], ['handle', 'operationId', 'expectedRevision', 'changes'])
     if (data.selectedPresetId !== undefined) { return this.saveApi(owner, input) }

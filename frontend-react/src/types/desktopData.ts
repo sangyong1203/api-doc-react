@@ -4,10 +4,20 @@ export type EntityId = string
 export type WorkspaceHandle = string
 export type McpConnection = { url: string; token: string }
 export type McpPreviewChange = { field: string; previous: string | null; proposed: string | null }
+export type McpImportChoice = { candidateId: EntityId; action: 'add' } | { candidateId: EntityId; action: 'update'; apiId: EntityId }
+export type McpImportApproval = {
+  status: 'pending_approval' | 'applying' | 'applied' | 'rejected' | 'failed'
+  selections: { candidateId: EntityId; action: McpImportChoice['action']; apiId: EntityId; previousPath?: string; previousName?: string; previousMethod?: string; changes: McpPreviewChange[] }[]
+  issues: { candidateId: EntityId; message: string }[]
+  apiIds?: EntityId[]
+  error?: string
+}
+export type McpImportDecision = { handle: WorkspaceHandle; previewId: EntityId; approve: boolean; dirtyApiIds: EntityId[] }
 export type McpPreview = {
   previewId: EntityId
   collectionId: EntityId
   collectionName: string
+  approval?: McpImportApproval
   revision: ContentHash
   items: {
     candidateId: EntityId
@@ -209,6 +219,7 @@ export type GitAuthStatus = { origin: string; saved: boolean }
 
 export type DesktopDataApi = {
   workspace: {
+    mcpImportDecision: (request: DesktopRequest<McpImportDecision>) => Promise<DesktopResult<McpImportApproval>>
     mcpPreview: (request: DesktopRequest<{ handle: WorkspaceHandle }>) => Promise<DesktopResult<McpPreview | null>>
     mcpConnection: (request: DesktopRequest<McpConnectionRequest>) => Promise<DesktopResult<McpConnection | null>>
     open: (request: DesktopRequest<OpenWorkspace>) => Promise<DesktopResult<WorkspaceSelection>>

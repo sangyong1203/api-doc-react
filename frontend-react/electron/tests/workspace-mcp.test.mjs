@@ -8,6 +8,7 @@ import { WorkspaceMcp } from '../../dist-electron/electron/workspace/workspace-m
 const { valid: [{ files }] } = JSON.parse(readFileSync(new URL('../../../doc/storage-v1.samples.json', import.meta.url), 'utf8'))
 const documents = Object.entries(files).map(([path, data]) => ({ path, id: data.id, json: JSON.stringify(data) }))
 const snapshot = {
+  revision: 'sha256:' + '0'.repeat(64),
   workspace: documents.find(document => document.path === 'workspace.json'),
   apis: documents.filter(document => document.path.startsWith('apis/')),
   environments: documents.filter(document => document.path.startsWith('environments/')),
@@ -27,7 +28,7 @@ test('MCP lists saved metadata and revokes a workspace connection', async t => {
   const client = new Client({ name: 'apidoc-test', version: '1.0.0' })
   t.after(() => client.close())
   await client.connect(new StreamableHTTPClientTransport(new URL(connection.url), { requestInit: { headers: authorization } }))
-  assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), ['list_apis', 'preview_import'])
+  assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), ['list_apis', 'preview_import', 'apply_import'])
   const listing = (await client.callTool({ name: 'list_apis' })).structuredContent
   assert.equal(listing.ok, true)
   const apis = listing.data.collections.flatMap(collection => collection.apis)
@@ -106,4 +107,55 @@ test('MCP preview classifies candidates and only exposes the active workspace pr
   assert.equal(duplicate.counts.conflict, 2)
   mcp.stop('orders')
   assert.equal(mcp.preview('orders'), null)
+})
+
+test('MCP import queues explicit add and update choices and writes once after approval', async t => {
+  const mcp = new WorkspaceMcp()
+  t.after(() => mcp.stop())
+  const manifest = JSON.parse(snapshot.workspace.json)
+  const collectionId = manifest.collections[0].id
+  const existing = JSON.parse(snapshot.apis[0].json)
+  let writes = 0
+  const connection = await mcp.start('orders', async () => snapshot, async (_operationId, revision, changes) => {
+    assert.equal(revision, snapshot.revision)
+    assert.equal(changes.length, 3)
+    const update = JSON.parse(changes.find(change => change.id === existing.id).json)
+    assert.equal(update.id, existing.id)
+    assert.deepEqual(update.documentation, existing.documentation)
+    assert.deepEqual(update.presets, existing.presets)
+    assert.match(update.url, /\/v2\/robots\//)
+    const added = JSON.parse(changes.find(change => change.kind === 'api' && change.id !== existing.id).json)
+    assert.equal(added.url, '{{baseUrl}}/orders')
+    writes++
+  })
+  const client = new Client({ name: 'import-test', version: '1.0.0' })
+  t.after(() => client.close())
+  await client.connect(new StreamableHTTPClientTransport(new URL(connection.url), {
+    requestInit: { headers: { Authorization: `Bearer ${connection.token}` } },
+  }))
+  const preview = (await client.callTool({ name: 'preview_import', arguments: { collectionId, candidates: [
+    { method: 'GET', path: '/v2/robots/{robotId}', name: existing.name, parameters: [], responses: [], source: { file: 'routes.mjs', line: 1 } },
+    { method: 'POST', path: '/orders', name: '주문 생성', parameters: [], responses: [],
+      requestBody: { mediaType: 'application/json', schema: { type: 'object', properties: { item: { type: 'string' } } } },
+      source: { file: 'routes.mjs', line: 8 } },
+  ] } })).structuredContent.data
+  const { previewId, items } = preview
+  const selections = [
+    { candidateId: items[0].candidateId, action: 'update', apiId: existing.id },
+    { candidateId: items[1].candidateId, action: 'add' },
+  ]
+  const apply = selections => client.callTool({ name: 'apply_import', arguments: { previewId, selections } })
+  const pending = (await apply(selections)).structuredContent.data
+  assert.deepEqual(pending.issues, [])
+  assert.equal(pending.status, 'pending_approval')
+  assert.equal(pending.selections[0].apiId, existing.id)
+  assert.equal(writes, 0)
+  const decision = { previewId, handle: 'orders', approve: true }
+  await assert.rejects(mcp.decide({ ...decision, dirtyApiIds: [existing.id] }), { code: 'FILE_CONFLICT' })
+  assert.equal(writes, 0)
+  const approved = await mcp.decide({ ...decision, dirtyApiIds: [] })
+  assert.equal(approved.status, 'applied')
+  assert.equal((await apply(selections)).structuredContent.data.status, 'applied')
+  assert.equal((await apply()).structuredContent.data.status, 'applied')
+  assert.equal(writes, 1)
 })

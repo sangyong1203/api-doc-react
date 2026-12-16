@@ -21,7 +21,7 @@ import { RemoteChangesDialog } from '@/features/workspace/components/RemoteChang
 import { GitLocalReviewDialog } from '@/features/workspace/components/GitLocalReviewDialog'
 import { SAMPLE_COLLECTIONS, SAMPLE_FOLDERS, SAMPLE_REQUESTS } from '@/features/workspace/fixtures/sampleWorkspace'
 import type { Workspace, WorkspaceTab } from '@/features/workspace/types'
-import type { EditorPreferences, WorkspaceSnapshot } from '@/types/desktopData'
+import type { EditorPreferences, McpImportApproval, WorkspaceSnapshot } from '@/types/desktopData'
 import type { FolderWorkspace } from '@/features/workspace/storageModel'
 import type { CreateWorkspaceResult } from '@/features/workspace/types'
 import { useAppCloseProtection } from '@/hooks/useAppCloseProtection'
@@ -245,6 +245,26 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
       ? (activeTab.selectedPresetId ? applyPayload(activeTab.request, copyPayload(request)) : activeTab.request) : request))
   }
 
+  async function decideMcpImport(previewId: string, approve: boolean): Promise<McpImportApproval> {
+    const desktop = window.apidocDesktop?.workspace
+    if (!desktop || !handle || (approve && (!canUseWorkspaceFiles() || isLiveRequestRunning()))) {
+      throw new Error('현재 작업이 끝난 뒤 등록을 승인해 주세요.')
+    }
+    const snapshot = getSnapshot()
+    const dirtyApiIds = latestTabs.current.filter(tab => isDirty(tab, snapshot)).map(tab => tab.request.id)
+    if (approve) { setSaveInProgress(true) }
+    let approval: McpImportApproval
+    try {
+      const result = await desktop.mcpImportDecision({ requestId: crypto.randomUUID(), payload: { handle, previewId, approve, dirtyApiIds } })
+      if (!result.ok) { throw new Error(result.error.message) }
+      approval = result.data
+    } finally {
+      if (approve) { setSaveInProgress(false) }
+    }
+    if (approval.status === 'applied') { await applyExternalFiles() }
+    return approval
+  }
+
   const fileActionsBusy = busy || saving || applyingFiles || treePending || Boolean(pendingSaveId)
   // 외부 변경이 감지돼도 이미 열린 대화상자의 조작을 가로채지 않습니다.
   const externalChangeOpen = Boolean(visible && hasUndismissedChange
@@ -270,7 +290,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
           onReviewRemote: () => setRemoteChangesOpen(true),
           onReviewLocal: () => setGitLocalReviewOpen(true),
         } : undefined}
-        mcpHandle={visible ? handle : undefined}
+        mcp={visible && handle ? { handle, onDecision: decideMcpImport } : undefined}
         gitAuth={visible && handle ? { handle, open: gitAuthOpen, onOpenChange: setGitAuthOpen } : undefined}
       />
       {visible && <WorkspaceToasts

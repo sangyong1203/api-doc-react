@@ -18,11 +18,11 @@ type WorkspaceHeaderProps = {
     onReviewRemote: () => void
     onReviewLocal: () => void
   }
-  mcpHandle?: string
+  mcp?: ComponentProps<typeof WorkspaceMcpDialog>
   gitAuth?: ComponentProps<typeof GitAuthDialog>
 }
 
-export function WorkspaceHeader({ workspacePicker, environmentPicker, localReviewTriggerRef, fileActions, gitAuth, mcpHandle }: WorkspaceHeaderProps) {
+export function WorkspaceHeader({ workspacePicker, environmentPicker, localReviewTriggerRef, fileActions, gitAuth, mcp }: WorkspaceHeaderProps) {
   return (
     <>
       <header className="workspace-header">
@@ -44,7 +44,7 @@ export function WorkspaceHeader({ workspacePicker, environmentPicker, localRevie
           </>
         )}
         {gitAuth && <GitAuthDialog key={gitAuth.handle} {...gitAuth} />}
-        {mcpHandle && <WorkspaceMcpDialog key={mcpHandle} handle={mcpHandle} />}
+        {mcp && <WorkspaceMcpDialog key={mcp.handle} {...mcp} />}
         <EnvironmentPicker {...environmentPicker} />
       </header>
       <Separator />

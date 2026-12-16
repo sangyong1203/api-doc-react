@@ -21,13 +21,14 @@
 | --- | --- | --- | --- |
 | `list_apis` | 선택 `collectionId` | 컬렉션 ID·이름, API ID·이름·메서드·경로, 선택 가능한 환경·payload 세트의 ID·이름 | `NOT_FOUND` |
 | `preview_import` | `collectionId`, `candidates` | `previewId`, 후보별 상태 `new/changed/unchanged/conflict`, 기존 API ID와 변경 필드·확인 필요 항목 | `INVALID_INPUT`, `NOT_FOUND` |
-| `apply_import` | `previewId` | 승인 대기 `pending_approval` 또는 저장 완료 `applied`와 반영된 API ID | `PREVIEW_EXPIRED`, `CONFLICT`, `APPROVAL_DENIED` |
+| `apply_import` | `previewId`, 최초 호출은 `selections`에 `candidateId`와 `action: add/update` 지정. 업데이트는 기존 `apiId`도 지정 | `pending_approval`, `applying`, `applied`, `rejected`, `failed`와 선택 대상·차단 사유. 저장 완료 시 API ID 반환 | `PREVIEW_EXPIRED`, `CONFLICT`, `SELECTION_CHANGED` |
 | `run_api_test` | `apiId`, `environmentId`, 선택 `presetId`, `expect`, 선택 `approvalId` | 승인 대기와 `approvalId` 또는 실행 완료와 HTTP 상태·소요 밀리초·검증 결과 | `DESTINATION_DENIED`, `MISSING_VALUE`, `TIMEOUT`, `APPROVAL_DENIED` |
 
 - 후보는 `method`, `path`, `name`, `parameters`, `responses`, `source`를 포함한다. 선택 필드는 `requestBody`와 `reviewNotes`다. 파라미터는 `in`(`path/query/header`), `name`, `required`, `type`을 사용한다. 본문과 응답은 미디어 타입과 근거가 있는 스키마를 담는다. 불확실한 항목은 `reviewNotes`에 적는다.
 - 에이전트는 먼저 `list_apis`로 컬렉션 ID를 확인하고, OpenAPI 3.1 또는 소스에서 확인한 후보를 `preview_import`로 보낸다. 예를 들어 “이 프로젝트의 주문 API를 분석해서 APIDoc의 주문 컬렉션에 등록 미리보기로 보내 줘”라고 요청한다. 경로 파라미터는 `{name}`, 소스 근거는 프로젝트 상대 경로와 1부터 시작하는 줄 번호로 전달한다. `$ref`는 프로젝트 안에서 해석해 전달한다.
 - 작업 공간 헤더의 **MCP 연결 → 미리보기 열기**에서 최신 결과 한 건의 상태·변경 항목·기존 API 후보·소스 근거를 확인한다. 메서드와 경로 구조가 같은 API를 비교하며, 경로가 다르지만 이름이 같은 API는 연결 대상 확인이 필요한 충돌로 표시한다. 헤더의 필수 여부·타입과 해석되지 않은 스키마 구성은 확인 필요 항목에 표시한다. 연결을 해제하면 해당 미리보기도 해제된다.
-- 미리보기는 저장 파일의 기대 해시를 보관한다. 앱에서 사용자가 선택·승인한 항목만 기존 저장 서비스를 통해 반영한다. 대기 중인 동일 `previewId`의 재호출은 기존 승인 요청을 조회한다. 반영 완료 후 재호출은 같은 결과를 반환한다. 승인 대기 이후 파일이나 미저장 상태가 변경되면 적용 전에 다시 검사한다.
+- 미리보기의 리비전을 기준으로 에이전트가 대화에서 정한 API 추가·업데이트 요청을 받는다. **MCP 연결 → 미리보기 열기 → 선택 항목 등록**에서 앱 사용자가 기존 대상과 실제 반영할 변경을 확인·승인한다. 저장은 선택 묶음으로 진행한다. 기존 API ID·이름·설명·입력 세트는 유지하며 확인된 필드를 병합한다. 새 API의 필수 입력은 환경에서 채울 변수 자리표시자로 생성한다. JSON 객체의 요청·성공 응답 명세를 반영하고, 오류 응답은 상태 코드만 등록한다.
+- 같은 `previewId`를 선택 목록 없이 다시 호출해 상태를 조회할 수 있다. 같은 목록을 재전송해도 동일한 승인 요청이나 저장 결과를 반환한다. 선택을 변경하려면 미리보기를 다시 생성한다. 승인 시 대상 탭의 미저장 편집과 디스크 리비전을 확인한다. 기존 입력 세트와 호환되지 않는 요청은 승인 화면에 사유를 표시한다.
 - 실행 시 환경과 저장된 입력 세트로 구성한 최종 목적지를 검사한다. 상태 변경 요청의 승인은 요청 구성과 연결에 묶어 한 번만 소비한다. 완료된 실행의 승인 ID로 재호출하면 기존 결과를 반환한다. 승인 대기 상태에서는 요청을 전송하지 않는다.
 - 첫 검증 조건은 기대 HTTP 상태, JSON Pointer로 지정한 필드 존재 여부와 타입이다. HTTP 응답을 수신했지만 조건이 어긋나면 실행 완료 결과에 실패한 검증 조건을 담는다. 응답 본문·헤더·인증값은 기본 결과에서 제외한다.
 
@@ -57,7 +58,7 @@
 | --- | --- | --- |
 | `list_apis` | `{}` | 선택 가능한 컬렉션과 개발 환경 목록. 빈 컬렉션의 API 목록은 `[]` |
 | `preview_import` | 위 JSON | `{previewId: "p1", items: [{candidateId: "c1", status: "new"}]}` |
-| `apply_import` | `{previewId: "p1"}` | 승인 전 `{status: "pending_approval"}`, 승인 후 `{status: "applied", apiIds: […]}` |
+| `apply_import` | `{previewId: "p1", selections: [{candidateId: "c1", action: "add"}, {candidateId: "c2", action: "update", apiId: "기존 API ID"}]}` | 승인 전 `{status: "pending_approval"}`, 승인 후 `{status: "applied", apiIds: […]}` |
 | `run_api_test` | 등록된 API ID와 개발 환경·입력 세트 ID, `expect: {status: 200, fields: [{pointer: "/items", type: "array"}]}` | `{status: "completed", statusCode: 200, durationMs: 12, passed: true, checks: […]}` |
 
 미리보기 이후 파일이 변경된 예시 `{"ok":false,"error":{"code":"CONFLICT","message":"작업 공간이 변경되었습니다. 미리보기를 다시 생성하세요."}}`.

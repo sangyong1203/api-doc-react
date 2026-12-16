@@ -10,7 +10,7 @@ import { WorkspaceService, workspaceResult } from './workspace/workspace-service
 import { WorkspaceMcp } from './workspace/workspace-mcp.cjs'
 import { WorkspaceWriter } from './workspace/workspace-writer.cjs'
 import { WorkspaceGitAuth } from './workspace/workspace-git-auth.cjs'
-import { WorkspaceError } from './workspace/workspace-format.cjs'
+import { WORKSPACE_UUID, WorkspaceError } from './workspace/workspace-format.cjs'
 import { writeResponseFile } from './request-runner/http-response-file.cjs'
 import { isAppCloseState, isTrustedAppUrl, isTrustedIpcSender } from './ipc-security.cjs'
 
@@ -85,6 +85,23 @@ function registerWorkspaceIpc() {
       return workspaceResult(request, trusted, async payload => (await getWorkspaceService())[operation](owner, payload))
     })
   }
+  ipcMain.handle('workspace:mcp-import-decision', (event, request: unknown) => {
+    const trusted = !closeInProgress && isTrustedIpcSender(event, mainWindow?.webContents ?? null, devUrl)
+    const owner = { windowId: event.sender.id, frame: event.senderFrame! }
+    return workspaceResult(request, trusted, async payload => {
+      if (!payload || typeof payload !== 'object' || Object.keys(payload).length !== 4
+        || !('handle' in payload) || !('previewId' in payload) || typeof payload.previewId !== 'string' || !WORKSPACE_UUID.test(payload.previewId)
+        || !('approve' in payload) || typeof payload.approve !== 'boolean'
+        || !('dirtyApiIds' in payload) || !Array.isArray(payload.dirtyApiIds) || payload.dirtyApiIds.length > 1000
+        || payload.dirtyApiIds.some(id => typeof id !== 'string' || !WORKSPACE_UUID.test(id))) {
+        throw new WorkspaceError('INVALID_REQUEST')
+      }
+      const service: WorkspaceService = await getWorkspaceService()
+      const { handle, previewId, approve, dirtyApiIds } = payload
+      service.assertWorkspaceHandle(owner, handle)
+      return workspaceMcp.decide({ handle, previewId, approve, dirtyApiIds })
+    })
+  })
   ipcMain.handle('workspace:mcp-preview', (event, request: unknown) => {
     const trusted = !closeInProgress && isTrustedIpcSender(event, mainWindow?.webContents ?? null, devUrl)
     const owner = { windowId: event.sender.id, frame: event.senderFrame! }
@@ -114,7 +131,8 @@ function registerWorkspaceIpc() {
         return null
       }
       if (action === 'status') { return workspaceMcp.status(handle) }
-      return workspaceMcp.start(handle, () => service.snapshot(owner, { handle }))
+      return workspaceMcp.start(handle, () => service.snapshot(owner, { handle }),
+        (operationId, revision, changes) => service.commitMcpImport(owner, handle, operationId, revision, changes))
     })
   })
   ipcMain.handle('http:execute', (event, request: unknown) => {

@@ -3,9 +3,11 @@ import { Dialog as DialogPrimitive } from 'radix-ui'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { WorkspaceMcpPreview } from './WorkspaceMcpPreview'
-import type { McpConnection, McpConnectionRequest, McpPreview } from '@/types/desktopData'
+import type { McpConnection, McpConnectionRequest, McpImportApproval, McpPreview } from '@/types/desktopData'
 
-export function WorkspaceMcpDialog({ handle }: { handle: string }) {
+type McpDialogProps = { handle: string; onDecision: (previewId: string, approve: boolean) => Promise<McpImportApproval> }
+
+export function WorkspaceMcpDialog({ handle, onDecision }: McpDialogProps) {
   const [open, setOpen] = useState(false)
   const [showPreview, setShowPreview] = useState(false)
   const [preview, setPreview] = useState<McpPreview | null>(null)
@@ -49,6 +51,20 @@ export function WorkspaceMcpDialog({ handle }: { handle: string }) {
     }
   }
 
+  async function decide(approve: boolean) {
+    if (!preview || busy) { return }
+    setBusy(true)
+    setError('')
+    try {
+      const approval = await onDecision(preview.previewId, approve)
+      setPreview(current => current?.previewId === preview.previewId ? { ...current, approval } : current)
+    } catch (error) {
+      setError(error instanceof Error ? error.message : '등록 요청을 처리할 수 없습니다.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function copy(value: string, label: string) {
     setError('')
     setMessage('')
@@ -62,6 +78,7 @@ export function WorkspaceMcpDialog({ handle }: { handle: string }) {
 
   return (
     <Dialog open={open} onOpenChange={next => {
+      if (busy) { return }
       setOpen(next)
       setShowPreview(false)
       if (next) { void update('status') }
@@ -74,7 +91,11 @@ export function WorkspaceMcpDialog({ handle }: { handle: string }) {
         {showPreview && preview ? (
           <>
             <DialogDescription>소스에서 추출한 명세를 현재 작업 공간에 저장된 API와 비교합니다.</DialogDescription>
-            <WorkspaceMcpPreview key={preview.previewId} preview={preview} onBack={() => setShowPreview(false)} />
+            <WorkspaceMcpPreview key={preview.previewId} preview={preview} busy={busy} onDecision={decide} onBack={() => {
+              setError('')
+              setShowPreview(false)
+            }} />
+            {error && <p className="workspace-mcp-error text-sm text-destructive" role="alert">{error}</p>}
           </>
         ) : <>
           <DialogDescription>같은 PC의 에이전트에서 저장된 API를 조회하거나 등록 미리보기를 보낼 수 있습니다.</DialogDescription>
