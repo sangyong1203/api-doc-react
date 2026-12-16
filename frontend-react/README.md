@@ -70,7 +70,9 @@ PC 앱에서 작업 폴더를 연 뒤 작업 공간 헤더의 **MCP 연결 → �
 - **Codex**에서 **Codex 설정 복사**를 누르고 `config.toml`에 붙여 넣습니다. **토큰 복사**로 얻은 값을 Codex 프로세스에 전달되는 `APIDOC_MCP_TOKEN` 환경 변수에 설정한 뒤 연결을 다시 불러옵니다. [Codex MCP 설정](https://developers.openai.com/codex/mcp)
 - **Antigravity IDE**에서 **MCP Servers → Manage MCP Servers → View raw config**를 열고, **Antigravity 설정 복사**로 얻은 `apidoc` 항목을 개인 `mcp_config.json`의 `mcpServers`에 추가합니다. 복사한 설정에는 연결 토큰이 포함됩니다. [Antigravity MCP 설정](https://antigravity.google/docs/mcp/)
 
-연결 후 에이전트에 “APIDoc에 저장된 API 목록을 조회해 줘”라고 요청하면 `list_apis`로 API와 환경·입력 세트의 이름을 조회할 수 있습니다. 소스 분석 결과 등록과 API 테스트는 후속 기능입니다.
+연결 후 에이전트에 “APIDoc에 저장된 API 목록을 조회해 줘”라고 요청하면 `list_apis`로 API와 환경·입력 세트의 이름을 조회할 수 있습니다.
+
+등록 후보를 검토하려면 에이전트에서 대상 프로젝트를 열고 “이 프로젝트의 주문 API를 분석해서 APIDoc의 주문 컬렉션에 등록 미리보기로 보내 줘”라고 요청합니다. APIDoc의 **MCP 연결 → 미리보기 열기**에서 신규·변경·동일·충돌 상태와 소스 위치를 확인합니다. 항목을 선택하면 저장된 명세와 분석 결과를 비교할 수 있습니다. 실제 등록과 API 테스트는 후속 기능입니다.
 
 작업 공간을 전환하거나 앱을 닫으면 연결이 해제됩니다. 연결을 다시 켤 때는 주소와 토큰이 새로 발급되므로 클라이언트 설정도 갱신합니다. 연결 상태와 검증 범위는 [MCP 진행 현황](../doc/progress/12-mcp.md)을 참고하세요.
 

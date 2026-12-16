@@ -4,10 +4,10 @@ import type { AddressInfo } from 'node:net'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import type { McpConnection, WorkspaceSnapshot } from '../../src/types/desktopData.js'
+import type { McpConnection, McpPreview, WorkspaceSnapshot } from '../../src/types/desktopData.js'
 import { WorkspaceError } from './workspace-format.cjs'
 
-const collectionIdPattern = '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+import { collectionIdPattern, createPreview, parsePreviewInput, previewInputSchema } from './workspace-mcp-preview.cjs'
 
 function result(value: Record<string, unknown>, isError = false) {
   return { structuredContent: value, content: [{ type: 'text' as const, text: JSON.stringify(value) }], isError }
@@ -53,10 +53,14 @@ function listApis(snapshot: WorkspaceSnapshot, collectionId?: string) {
 }
 
 export class WorkspaceMcp {
-  private active?: { handle: string; server: ReturnType<typeof createServer>; connection: McpConnection }
+  private active?: { handle: string; server: ReturnType<typeof createServer>; connection: McpConnection; preview?: McpPreview }
 
   status(handle: string): McpConnection | null {
     return this.active?.handle === handle && this.active.connection.url ? this.active.connection : null
+  }
+
+  preview(handle: string): McpPreview | null {
+    return this.active?.handle === handle ? this.active.preview ?? null : null
   }
 
   stop(handle?: string): void {
@@ -79,6 +83,7 @@ export class WorkspaceMcp {
     const token = randomBytes(32).toString('hex')
     const connection = { url: '', token }
     const expected = Buffer.from(`Bearer ${token}`)
+    let previewRequest = 0
     const server = createServer(async (request, response) => {
       const endpoint = connection.url ? new URL(connection.url) : null
       if (!endpoint || this.active?.connection !== connection || request.headers.host !== endpoint.host
@@ -123,9 +128,40 @@ export class WorkspaceMcp {
             ],
           },
           annotations: { readOnlyHint: true, openWorldHint: false },
+        }, {
+          name: 'preview_import',
+          description: 'Compare API definitions with one APIDoc collection without saving. Use list_apis to find the collection. Prefer OpenAPI 3.1 from the target project, resolve local references, and check routes, controllers and DTOs. Send project-relative source file and line for each API. Include only confirmed parameters, body and responses. Put ambiguities in reviewNotes. Report the summary and direct the user to MCP connection > Import preview.',
+          inputSchema: previewInputSchema,
+          outputSchema: { type: 'object', required: ['ok'], properties: {
+            ok: { type: 'boolean' },
+            data: { type: 'object', required: ['previewId', 'items', 'counts'] },
+            error: { type: 'object', required: ['code', 'message'] },
+          } },
+          annotations: { openWorldHint: false, destructiveHint: false },
         }],
       }))
       mcp.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+        if (params.name === 'preview_import') {
+          const parsed = parsePreviewInput(params.arguments)
+          if (!parsed.valid) { return failure('INVALID_INPUT', parsed.errorMessage) }
+          const requestNumber = ++previewRequest
+          try {
+            const snapshot = await readSnapshot()
+            const active = this.active
+            if (active?.connection !== connection) { return failure('WORKSPACE_NOT_OPEN', 'Connection ended.') }
+            const preview = createPreview(snapshot, parsed.data, requestPath)
+            if (!preview) { return failure('NOT_FOUND', 'Collection not found.') }
+            if (requestNumber !== previewRequest) { return failure('PREVIEW_SUPERSEDED', 'A newer preview was requested.') }
+            active.preview = preview
+            const counts = { new: 0, changed: 0, unchanged: 0, conflict: 0 }
+            for (const item of preview.items) { counts[item.status]++ }
+            return result({ ok: true, data: { ...preview, counts } })
+          } catch (error) {
+            return error instanceof WorkspaceError && error.code === 'WORKSPACE_NOT_OPEN'
+              ? failure('WORKSPACE_NOT_OPEN', 'Connection ended.')
+              : failure('WORKSPACE_UNAVAILABLE', 'Saved workspace could not be read.')
+          }
+        }
         if (params.name !== 'list_apis') { return failure('NOT_FOUND', 'Tool not found.') }
         const { collectionId, ...unknownFields } = params.arguments ?? {}
         if (Object.keys(unknownFields).length || (collectionId !== undefined && (typeof collectionId !== 'string' || !new RegExp(collectionIdPattern).test(collectionId)))) {

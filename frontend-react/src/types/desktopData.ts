@@ -3,6 +3,24 @@ export type EntityId = string
 /** Main이 발급한 창·문서 수명 범위의 난수 핸들. 재실행·화면 재로드 후 재사용하지 않습니다. */
 export type WorkspaceHandle = string
 export type McpConnection = { url: string; token: string }
+export type McpPreviewChange = { field: string; previous: string | null; proposed: string | null }
+export type McpPreview = {
+  previewId: EntityId
+  collectionId: EntityId
+  collectionName: string
+  revision: ContentHash
+  items: {
+    candidateId: EntityId
+    name: string
+    method: string
+    path: string
+    source: { file: string; line: number }
+    status: 'new' | 'changed' | 'unchanged' | 'conflict'
+    changes: McpPreviewChange[]
+    reviewNotes: string[]
+    matches: { apiId: EntityId; name: string; method: string; path: string | null }[]
+  }[]
+}
 export type McpConnectionRequest = { handle: WorkspaceHandle; action: 'status' | 'start' | 'stop' }
 
 /** 공유 파일의 실제 UTF-8 바이트 또는 정렬된 파일 목록의 SHA-256: sha256:<64자리 소문자 hex>. */
@@ -191,6 +209,7 @@ export type GitAuthStatus = { origin: string; saved: boolean }
 
 export type DesktopDataApi = {
   workspace: {
+    mcpPreview: (request: DesktopRequest<{ handle: WorkspaceHandle }>) => Promise<DesktopResult<McpPreview | null>>
     mcpConnection: (request: DesktopRequest<McpConnectionRequest>) => Promise<DesktopResult<McpConnection | null>>
     open: (request: DesktopRequest<OpenWorkspace>) => Promise<DesktopResult<WorkspaceSelection>>
     create: (request: DesktopRequest<{ name: string }>) => Promise<DesktopResult<WorkspaceSelection>>

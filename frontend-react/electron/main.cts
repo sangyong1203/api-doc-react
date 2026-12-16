@@ -85,6 +85,19 @@ function registerWorkspaceIpc() {
       return workspaceResult(request, trusted, async payload => (await getWorkspaceService())[operation](owner, payload))
     })
   }
+  ipcMain.handle('workspace:mcp-preview', (event, request: unknown) => {
+    const trusted = !closeInProgress && isTrustedIpcSender(event, mainWindow?.webContents ?? null, devUrl)
+    const owner = { windowId: event.sender.id, frame: event.senderFrame! }
+    return workspaceResult(request, trusted, async payload => {
+      if (!payload || typeof payload !== 'object' || Object.keys(payload).length !== 1 || !('handle' in payload)) {
+        throw new WorkspaceError('INVALID_REQUEST')
+      }
+      const service: WorkspaceService = await getWorkspaceService()
+      const { handle } = payload
+      service.assertWorkspaceHandle(owner, handle)
+      return workspaceMcp.preview(handle)
+    })
+  })
   ipcMain.handle('workspace:mcp-connection', (event, request: unknown) => {
     const trusted = !closeInProgress && isTrustedIpcSender(event, mainWindow?.webContents ?? null, devUrl)
     const owner = { windowId: event.sender.id, frame: event.senderFrame! }
