@@ -36,6 +36,7 @@
 | 07 | API 문서 작성 | 완료 | 설명·명세와 예시 저장·재열기, 문서 미리보기, 개별 API Excel 출력 검증 완료 | [문서](progress/07-documents.md) |
 | 08 | 파일 기반 Git 공유 | 진행 중 | 앱 내 원격 확인·반영·커밋·push 및 HTTPS 인증 저장 구현. Windows 인증과 Git 번들 검증 필요 | [Git 공유](progress/08-git-sharing.md) |
 | 10 | 설치 및 배포 | 진행 중 | 10.05 사용 안내·릴리스 기준 완료. Windows 설치는 NSIS 채택, 서명 수단 결정 필요. 10.07 macOS 보류 | [설치 및 배포](progress/10-release.md) |
+| 12 | MCP 기반 API 등록·테스트 | 미착수 | 단계별 기획 작성. 12.01의 연결 계약과 검증용 샘플 정의부터 착수 | [MCP 구현 기획](plan.md#12-mcp-기반-api-등록테스트) |
 
 ## 다음 작업
 
