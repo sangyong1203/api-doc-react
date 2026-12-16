@@ -53,7 +53,7 @@ function gitAuthStatus(value: unknown): boolean {
     && typeof value.origin === 'string' && value.origin.startsWith('https://') && value.origin.length <= 4096
 }
 /** 고정 채널만 호출하고 응답의 추적 ID·형식을 확인합니다. 네이티브 선택 대기에는 timeout을 두지 않습니다. */
-async function workspaceCall<T>(channel: 'workspace:mcp-connection' | 'workspace:mcp-preview' | 'workspace:mcp-import-decision' | 'workspace:open' | 'workspace:create' | 'workspace:snapshot' | 'workspace:preview-remote' | 'workspace:apply-remote' | 'workspace:review-git-changes' | 'workspace:read-git-diff' | 'workspace:commit-git-changes' | 'workspace:review-git-push' | 'workspace:push-git-changes' | 'workspace:git-auth-status' | 'workspace:update-git-auth' | 'workspace:release' | 'workspace:commit' | 'workspace:commit-status' | 'personal:history' | 'personal:history-entry' | 'personal:environment-selection' | 'personal:editor-preferences' | 'http:execute' | 'http:cancel' | 'http:save-response' | 'document:save-xlsx', request: DesktopRequest<unknown>, validate: (value: unknown) => boolean): Promise<DesktopResult<T>> {
+async function workspaceCall<T>(channel: 'workspace:mcp-connection' | 'workspace:mcp-preview' | 'workspace:mcp-import-decision' | 'workspace:mcp-test' | 'workspace:open' | 'workspace:create' | 'workspace:snapshot' | 'workspace:preview-remote' | 'workspace:apply-remote' | 'workspace:review-git-changes' | 'workspace:read-git-diff' | 'workspace:commit-git-changes' | 'workspace:review-git-push' | 'workspace:push-git-changes' | 'workspace:git-auth-status' | 'workspace:update-git-auth' | 'workspace:release' | 'workspace:commit' | 'workspace:commit-status' | 'personal:history' | 'personal:history-entry' | 'personal:environment-selection' | 'personal:editor-preferences' | 'http:execute' | 'http:cancel' | 'http:save-response' | 'document:save-xlsx', request: DesktopRequest<unknown>, validate: (value: unknown) => boolean): Promise<DesktopResult<T>> {
   const requestId = plain(request) && uuid(request.requestId) ? request.requestId : crypto.randomUUID()
   const fail = (code: 'INVALID_REQUEST' | 'IPC_UNAVAILABLE' | 'IPC_TIMEOUT'): DesktopResult<T> => ({ requestId, ok: false, error: { code, message: code === 'INVALID_REQUEST' ? '작업 폴더 요청을 확인해 주세요.' : code === 'IPC_TIMEOUT' ? '작업 폴더 응답을 확인할 수 없습니다. 다시 조회해 주세요.' : '작업 폴더 연결을 확인할 수 없습니다.' } })
   if (!plain(request) || !keys(request, ['requestId', 'payload']) || !uuid(request.requestId)) { return fail('INVALID_REQUEST') }
@@ -103,6 +103,14 @@ function mcpApproval(value: unknown): boolean {
 }
 
 const workspaceBridge: DesktopBridge['workspace'] = {
+  mcpTest: request => workspaceCall('workspace:mcp-test', request, value => plain(value)
+    && (value.policy === null || (plain(value.policy) && uuid(value.policy.environmentId) && typeof value.policy.origin === 'string'))
+    && (value.job === null || (plain(value.job) && uuid(value.job.approvalId) && uuid(value.job.apiId) && uuid(value.job.environmentId)
+      && uuid(value.job.presetId) && typeof value.job.revision === 'string' && hashPattern.test(value.job.revision)
+      && ['apiName', 'method', 'environmentName', 'presetName', 'origin'].every(key => typeof (value.job as Record<string, unknown>)[key] === 'string')
+      && (value.job.path === null || typeof value.job.path === 'string')
+      && (value.job.failureCode === undefined || typeof value.job.failureCode === 'string')
+      && ['preparing', 'pending_approval', 'running', 'completed', 'rejected', 'failed'].includes(String(value.job.status))))),
   mcpImportDecision: request => workspaceCall('workspace:mcp-import-decision', request, mcpApproval),
   mcpPreview: request => workspaceCall('workspace:mcp-preview', request, value => value === null || (plain(value)
     && uuid(value.previewId) && uuid(value.collectionId) && typeof value.collectionName === 'string'

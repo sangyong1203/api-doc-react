@@ -31,6 +31,32 @@ export type McpPreview = {
     matches: { apiId: EntityId; name: string; method: string; path: string | null }[]
   }[]
 }
+export type McpTestPolicy = { environmentId: EntityId; origin: string }
+export type McpTestJob = {
+  approvalId: EntityId
+  apiId: EntityId
+  apiName: string
+  path: string | null
+  method: string
+  environmentId: EntityId
+  environmentName: string
+  origin: string
+  presetId: EntityId
+  presetName: string
+  revision: ContentHash
+  status: 'preparing' | 'pending_approval' | 'running' | 'completed' | 'rejected' | 'failed'
+  failureCode?: string
+}
+export type McpTestState = { policy: McpTestPolicy | null; job: McpTestJob | null }
+export type McpPreparedRequest = Pick<ExecuteHttp, 'url' | 'headers' | 'body'>
+export type McpTestAction =
+  | { action: 'configure'; policy: McpTestPolicy | null }
+  | { action: 'decide'; approvalId: EntityId; approve: boolean }
+export type McpTestCommand = { handle: WorkspaceHandle } & (
+  | { action: 'status' }
+  | { action: 'prepared'; approvalId: EntityId; request: McpPreparedRequest | null; revisionChanged?: true }
+  | McpTestAction
+)
 export type McpConnectionRequest = { handle: WorkspaceHandle; action: 'status' | 'start' | 'stop' }
 
 /** 공유 파일의 실제 UTF-8 바이트 또는 정렬된 파일 목록의 SHA-256: sha256:<64자리 소문자 hex>. */
@@ -221,6 +247,7 @@ export type DesktopDataApi = {
   workspace: {
     mcpImportDecision: (request: DesktopRequest<McpImportDecision>) => Promise<DesktopResult<McpImportApproval>>
     mcpPreview: (request: DesktopRequest<{ handle: WorkspaceHandle }>) => Promise<DesktopResult<McpPreview | null>>
+    mcpTest: (request: DesktopRequest<McpTestCommand>) => Promise<DesktopResult<McpTestState>>
     mcpConnection: (request: DesktopRequest<McpConnectionRequest>) => Promise<DesktopResult<McpConnection | null>>
     open: (request: DesktopRequest<OpenWorkspace>) => Promise<DesktopResult<WorkspaceSelection>>
     create: (request: DesktopRequest<{ name: string }>) => Promise<DesktopResult<WorkspaceSelection>>

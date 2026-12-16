@@ -37,6 +37,7 @@ import { useWorkspaceDelete } from './hooks/useWorkspaceDelete'
 import { useWorkspaceEditorPreferences } from '@/features/workspace/tabs/useWorkspaceEditorPreferences'
 import { useWorkspaceEnvironments } from './hooks/useWorkspaceEnvironments'
 import { useWorkspaceFileChanges } from '@/features/workspace/persistence/useWorkspaceFileChanges'
+import { useMcpTestSession } from '@/features/request-runner/hooks/useMcpTestSession'
 import { useWorkspaceRequestExecution } from '@/features/request-runner/hooks/useWorkspaceRequestExecution'
 import { useWorkspacePayloadPresets } from './hooks/useWorkspacePayloadPresets'
 import { useWorkspaceRequestSave } from '@/features/workspace/persistence/useWorkspaceRequestSave'
@@ -119,7 +120,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     fileWorkspace: Boolean(loaded), getSnapshot, collections, folders, requests, tabs, persistTree, setTreeError,
     setCollections, setFolders, setRequests, setTabs, setPresetsByApi, setActiveId, updateTab,
   })
-  const { activeEnvironment, setActiveEnvironment, hasSecret, lookupSecret, retainEnvironmentSecrets, saveEnvironments } =
+  const { activeEnvironment, setActiveEnvironment, hasSecret, lookupSecret, lookupEnvironmentSecret, retainEnvironmentSecrets, saveEnvironments } =
     useWorkspaceEnvironments({ getSnapshot, persistTree, hasEnvironmentSave, treePending })
 
   // API 저장의 자체 미확정 작업은 결과를 재조회할 수 있도록 여기서 막지 않습니다.
@@ -139,6 +140,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     requestConfirmation,
     clearRequestNotice: () => setRequestError(null),
   })
+  const mcpTest = useMcpTestSession(loaded?.connection, visible, lookupEnvironmentSecret)
   const { runRequest, cancelRequest, isLiveRequestRunning, discardSampleExecution } = useWorkspaceRequestExecution({
     handle,
     variables: activeEnvironment?.variables,
@@ -290,7 +292,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
           onReviewRemote: () => setRemoteChangesOpen(true),
           onReviewLocal: () => setGitLocalReviewOpen(true),
         } : undefined}
-        mcp={visible && handle ? { handle, onDecision: decideMcpImport } : undefined}
+        mcp={visible && handle ? { handle, onDecision: decideMcpImport, testPanel: { state: mcpTest.state, environments: loaded?.environments ?? [], onCommand: mcpTest.command } } : undefined}
         gitAuth={visible && handle ? { handle, open: gitAuthOpen, onOpenChange: setGitAuthOpen } : undefined}
       />
       {visible && <WorkspaceToasts

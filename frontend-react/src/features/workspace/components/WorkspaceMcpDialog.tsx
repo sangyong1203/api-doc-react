@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { WorkspaceMcpTestPanel, type McpTestPanelProps } from './WorkspaceMcpTestPanel'
 import { WorkspaceMcpPreview } from './WorkspaceMcpPreview'
 import type { McpConnection, McpConnectionRequest, McpImportApproval, McpPreview } from '@/types/desktopData'
 
-type McpDialogProps = { handle: string; onDecision: (previewId: string, approve: boolean) => Promise<McpImportApproval> }
+type McpDialogProps = { handle: string; testPanel: McpTestPanelProps; onDecision: (previewId: string, approve: boolean) => Promise<McpImportApproval> }
 
-export function WorkspaceMcpDialog({ handle, onDecision }: McpDialogProps) {
+export function WorkspaceMcpDialog({ handle, onDecision, testPanel }: McpDialogProps) {
   const [open, setOpen] = useState(false)
   const [showPreview, setShowPreview] = useState(false)
   const [preview, setPreview] = useState<McpPreview | null>(null)
@@ -114,6 +115,7 @@ export function WorkspaceMcpDialog({ handle, onDecision }: McpDialogProps) {
               </div>
             </div>
           )}
+          {connection && <WorkspaceMcpTestPanel {...testPanel} />}
           {!connection && !busy && <p className="workspace-mcp-status text-sm text-muted-foreground">연결이 꺼져 있습니다.</p>}
           <div className="workspace-mcp-actions flex justify-end gap-2">
             {connection && preview && <Button className="workspace-mcp-preview-open" variant="outline" onClick={() => setShowPreview(true)}>미리보기 열기</Button>}

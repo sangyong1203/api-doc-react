@@ -1,4 +1,9 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { setTimeout as delay } from 'node:timers/promises'
+import { executeHttp } from '../../dist-electron/electron/request-runner/http-execution.cjs'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -28,7 +33,7 @@ test('MCP lists saved metadata and revokes a workspace connection', async t => {
   const client = new Client({ name: 'apidoc-test', version: '1.0.0' })
   t.after(() => client.close())
   await client.connect(new StreamableHTTPClientTransport(new URL(connection.url), { requestInit: { headers: authorization } }))
-  assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), ['list_apis', 'preview_import', 'apply_import'])
+  assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), ['list_apis', 'preview_import', 'apply_import', 'run_api_test'])
   const listing = (await client.callTool({ name: 'list_apis' })).structuredContent
   assert.equal(listing.ok, true)
   const apis = listing.data.collections.flatMap(collection => collection.apis)
@@ -158,4 +163,75 @@ test('MCP import queues explicit add and update choices and writes once after ap
   assert.equal((await apply(selections)).structuredContent.data.status, 'applied')
   assert.equal((await apply()).structuredContent.data.status, 'applied')
   assert.equal(writes, 1)
+})
+
+test('MCP tests enforce origin and one-time approval and return only check metadata', async t => {
+  const mcp = new WorkspaceMcp()
+  let requests = 0
+  const apiServer = createServer((request, response) => {
+    requests++
+    const status = request.method === 'POST' ? 201 : 200
+    response.writeHead(status, { 'Content-Type': 'application/json', 'X-Private': 'internal-header' })
+      .end(JSON.stringify({ items: ['private-value'] }))
+  })
+  apiServer.listen(0, '127.0.0.1')
+  await once(apiServer, 'listening')
+  t.after(() => { mcp.stop(); apiServer.close(); apiServer.closeAllConnections() })
+  const origin = `http://127.0.0.1:${apiServer.address().port}`
+  const base = JSON.parse(snapshot.apis[0].json)
+  const apis = ['GET', 'POST'].map(method => {
+    const api = { ...base, id: randomUUID(), name: `Orders ${method}`, method, url: '{{baseUrl}}/orders' }
+    return { id: api.id, json: JSON.stringify(api) }
+  })
+  const connection = await mcp.start('tests', async () => ({ ...snapshot, apis }), undefined, (request, _revision, signal) => {
+    const { method, url, headers, body } = request
+    return executeHttp({ method, url, headers, body }, undefined, signal)
+  })
+  const client = new Client({ name: 'http-test', version: '1.0.0' })
+  t.after(() => client.close())
+  await client.connect(new StreamableHTTPClientTransport(new URL(connection.url), {
+    requestInit: { headers: { Authorization: `Bearer ${connection.token}` } },
+  }))
+  const environmentId = snapshot.environments[0].id
+  const action = input => mcp.testCommand({ handle: 'tests', ...input })
+  const call = async args => (await client.callTool({ name: 'run_api_test', arguments: args })).structuredContent
+  const expect = { status: 200, fields: [{ pointer: '/items', type: 'array' }, { pointer: '/missing', type: 'string' }] }
+  const descriptor = { requestId: randomUUID(), apiId: apis[0].id, environmentId, expect }
+  assert.equal((await call(descriptor)).error.code, 'DESTINATION_DENIED')
+  action({ action: 'configure', policy: { environmentId, origin } })
+  const blocked = (await call(descriptor)).data
+  function prepare(job, url = origin + '/orders') {
+    action({ action: 'prepared', approvalId: job.approvalId, request: { url, headers: [], body: { format: 'none', text: '' } } })
+  }
+  prepare(blocked, 'http://127.0.0.1:1/orders')
+  assert.equal((await call({ approvalId: blocked.approvalId })).data.code, 'DESTINATION_DENIED')
+  assert.equal(requests, 0)
+
+  async function complete(approvalId) {
+    for (let index = 0; index < 100; index++) {
+      const { data } = await call({ approvalId })
+      if (data.status === 'completed') { return data }
+      assert.notEqual(data.status, 'failed', data.code)
+      await delay(10)
+    }
+    throw new Error('MCP test did not complete')
+  }
+
+  const read = (await call({ ...descriptor, requestId: randomUUID() })).data
+  prepare(read)
+  const output = await complete(read.approvalId)
+  assert.equal(output.statusCode, 200)
+  assert.equal(output.passed, false)
+  assert.deepEqual(output.checks.map(check => check.actual), [200, 'array', 'missing'])
+  assert.doesNotMatch(JSON.stringify(output), /private-value|internal-header/)
+
+  const write = (await call({ requestId: randomUUID(), apiId: apis[1].id, environmentId, expect: { status: 201 } })).data
+  prepare(write)
+  assert.equal((await call({ approvalId: write.approvalId })).data.status, 'pending_approval')
+  assert.equal(requests, 1)
+  action({ action: 'decide', approvalId: write.approvalId, approve: true })
+  action({ action: 'decide', approvalId: write.approvalId, approve: true })
+  assert.equal((await complete(write.approvalId)).passed, true)
+  assert.equal((await call({ approvalId: write.approvalId })).data.statusCode, 201)
+  assert.equal(requests, 2)
 })

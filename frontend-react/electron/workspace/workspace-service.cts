@@ -363,7 +363,7 @@ export class WorkspaceService {
     if (!snapshot.apis.some(api => api.id === apiId)) { throw new WorkspaceError('WORKSPACE_NOT_FOUND', '현재 작업 폴더에서 API를 찾을 수 없습니다.') }
     return { localFolderId: connection.localFolderId, workspaceId: connection.workspaceId }
   }
-  async executeHttp(owner: WorkspaceOwner, input: unknown) {
+  async executeHttp(owner: WorkspaceOwner, input: unknown, test?: { revision: WorkspaceSnapshot['revision']; signal: AbortSignal }) {
     const data = object(input, ['handle', 'apiId', 'method', 'url', 'headers', 'body', 'executionId'])
     uuid(data.apiId)
     uuid(data.executionId)
@@ -374,11 +374,13 @@ export class WorkspaceService {
     try {
       const snapshot = await this.snapshot(owner, { handle: data.handle })
       this.connection(owner, data.handle)
-      if (!snapshot.apis.some(api => api.id === data.apiId)) { throw new WorkspaceError('WORKSPACE_NOT_FOUND', '현재 작업 폴더에서 실행할 API를 찾을 수 없습니다.') }
+      const api = snapshot.apis.find(api => api.id === data.apiId)
+      if (!api) { throw new WorkspaceError('WORKSPACE_NOT_FOUND', '현재 작업 폴더에서 실행할 API를 찾을 수 없습니다.') }
+      if (test && (test.revision !== snapshot.revision || JSON.parse(api.json).method !== data.method)) { throw new WorkspaceError('FILE_CONFLICT') }
       let binary: { bytes: Buffer; filename: string } | undefined
-      const result = await executeHttp({ method: data.method, url: data.url, headers: data.headers, body: data.body }, (bytes, disposition) => {
+      const result = await executeHttp({ method: data.method, url: data.url, headers: data.headers, body: data.body }, test ? undefined : (bytes, disposition) => {
         binary = { bytes, filename: responseFilename(disposition) }
-      }, controller.signal)
+      }, test ? AbortSignal.any([controller.signal, test.signal]) : controller.signal)
       const { connection } = this.connection(owner, data.handle)
       if (binary) {
         const downloadId = randomUUID()

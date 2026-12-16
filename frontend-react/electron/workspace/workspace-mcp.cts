@@ -4,12 +4,13 @@ import type { AddressInfo } from 'node:net'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import type { McpConnection, McpImportApproval, McpImportDecision, McpPreview, PutDocument, WorkspaceSnapshot } from '../../src/types/desktopData.js'
+import type { McpConnection, McpImportApproval, McpImportDecision, McpPreview, McpTestCommand, PutDocument, WorkspaceSnapshot } from '../../src/types/desktopData.js'
 import { WorkspaceError } from './workspace-format.cjs'
 
 import { collectionIdPattern, createPreview, parsePreviewInput, previewInputSchema, type PreviewInput } from './workspace-mcp-preview.cjs'
 
 import { importInputSchema, parseImportInput, prepareImport, type ImportPlan } from './workspace-mcp-import.cjs'
+import { McpTestError, parseTestInput, testInputSchema, WorkspaceMcpTests, type RunHttp } from './workspace-mcp-test.cjs'
 import { stableJson } from './workspace-write-files.cjs'
 
 type SaveImport = (operationId: string, revision: WorkspaceSnapshot['revision'], changes: PutDocument[]) => Promise<void>
@@ -22,6 +23,7 @@ type ActiveConnection = {
   input?: PreviewInput
   saveImport?: SaveImport
   proposals: Map<string, ImportProposal>
+  tests: WorkspaceMcpTests
 }
 
 function result(value: Record<string, unknown>, isError = false) {
@@ -108,10 +110,21 @@ export class WorkspaceMcp {
     return approval
   }
 
+  isTestRunning(): boolean {
+    return this.active?.tests.state().job?.status === 'running'
+  }
+
+  testCommand(input: McpTestCommand) {
+    if (this.active?.handle === input.handle) { return this.active.tests.command(input) }
+    if (input.action === 'status') { return { policy: null, job: null } }
+    throw new WorkspaceError('WORKSPACE_NOT_OPEN', '작업 공간의 MCP 연결을 먼저 켜 주세요.')
+  }
+
   stop(handle?: string): void {
     const active = this.active
     if (!active || (handle && active.handle !== handle)) { return }
     this.active = undefined
+    active.tests.stop()
     const close = () => {
       active.server.close()
       active.server.closeAllConnections()
@@ -120,7 +133,7 @@ export class WorkspaceMcp {
   }
 
   /** readSnapshot은 연결된 창과 핸들을 매 호출마다 검증하여 저장 파일을 다시 읽습니다. */
-  async start(handle: string, readSnapshot: () => Promise<WorkspaceSnapshot>, saveImport?: SaveImport): Promise<McpConnection> {
+  async start(handle: string, readSnapshot: () => Promise<WorkspaceSnapshot>, saveImport?: SaveImport, runHttp?: RunHttp): Promise<McpConnection> {
     const existing = this.status(handle)
     if (existing) { return existing }
     if (this.active?.handle === handle) { throw new WorkspaceError('BUSY') }
@@ -188,9 +201,41 @@ export class WorkspaceMcp {
           description: "Submit the user's add/update decisions for the latest preview, then ask them to approve in APIDoc. Provide candidateId and action for each selected API, and the exact existing apiId for updates. Omit selections to check the same request after approval. Never infer an ambiguous target.",
           inputSchema: importInputSchema,
           annotations: { openWorldHint: false, destructiveHint: false },
+        }, {
+          name: 'run_api_test',
+          description: 'Run one saved API with a saved preset and an allowed APIDoc development environment. Use a fresh UUID requestId and optionally expect a status and JSON Pointer field types. Poll with only approvalId until completed, rejected, or failed. If pending_approval, tell the user to approve via APIDoc MCP connection > Test request. The result includes status, duration and checks.',
+          inputSchema: testInputSchema,
+          outputSchema: { type: 'object', required: ['ok'], properties: {
+            ok: { type: 'boolean' },
+            data: { type: 'object', required: ['approvalId', 'status'], properties: {
+              approvalId: { type: 'string' },
+              status: { enum: ['preparing', 'pending_approval', 'running', 'completed', 'rejected', 'failed'] },
+              code: { type: 'string' }, statusCode: { type: 'integer' }, durationMs: { type: 'number' },
+              passed: { type: ['boolean', 'null'] }, checks: { type: 'array', items: { type: 'object' } },
+            } },
+            error: { type: 'object', required: ['code', 'message'] },
+          } },
+          annotations: { openWorldHint: true },
         }],
       }))
       mcp.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+        if (params.name === 'run_api_test') {
+          const parsed = parseTestInput(params.arguments)
+          if (!parsed.valid) { return failure('INVALID_INPUT', parsed.errorMessage) }
+          const active = this.active
+          if (!active || active.connection !== connection) { return failure('WORKSPACE_NOT_OPEN', 'Connection ended.') }
+          try {
+            const prior = active.tests.existing(parsed.data)
+            if (prior) { return result({ ok: true, data: prior }) }
+            if ('approvalId' in parsed.data) { return failure('NOT_FOUND', 'Test request not found.') }
+            const snapshot = await readSnapshot()
+            if (this.active !== active) { return failure('WORKSPACE_NOT_OPEN', 'Connection ended.') }
+            return result({ ok: true, data: active.tests.start(parsed.data, snapshot, requestPath) })
+          } catch (error) {
+            if (error instanceof McpTestError) { return failure(error.code, error.message) }
+            return failure('WORKSPACE_UNAVAILABLE', 'Saved workspace could not be read.')
+          }
+        }
         if (params.name === 'apply_import') {
           const parsed = parseImportInput(params.arguments)
           if (!parsed.valid) { return failure('INVALID_INPUT', parsed.errorMessage) }
@@ -300,7 +345,7 @@ export class WorkspaceMcp {
       }
     })
     server.requestTimeout = 10_000
-    this.active = { handle, server, connection, saveImport, proposals: new Map() }
+    this.active = { handle, server, connection, saveImport, proposals: new Map(), tests: new WorkspaceMcpTests(runHttp) }
     try {
       await new Promise<void>((resolve, reject) => {
         server.once('error', reject)

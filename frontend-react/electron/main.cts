@@ -3,6 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import type { McpPreparedRequest, McpTestCommand } from '../src/types/desktopData.js'
+import { object, text, uuid } from './personal-data/personal-data-validation.cjs'
+import { McpTestError } from './workspace/workspace-mcp-test.cjs'
 import type { AppCloseState } from '../src/types/desktop.js'
 import { openPersonalDatabase } from './personal-data/personal-database.cjs'
 import type { PersonalDatabase } from './personal-data/personal-database.cjs'
@@ -85,6 +88,62 @@ function registerWorkspaceIpc() {
       return workspaceResult(request, trusted, async payload => (await getWorkspaceService())[operation](owner, payload))
     })
   }
+  ipcMain.handle('workspace:mcp-test', (event, request: unknown) => {
+    const trusted = !closeInProgress && isTrustedIpcSender(event, mainWindow?.webContents ?? null, devUrl)
+    const owner = { windowId: event.sender.id, frame: event.senderFrame! }
+    return workspaceResult(request, trusted, async payload => {
+      const data = object(payload, ['handle', 'action', 'policy', 'approvalId', 'approve', 'request', 'revisionChanged'], ['handle', 'action'])
+      const service: WorkspaceService = await getWorkspaceService()
+      const { handle, action } = data
+      service.assertWorkspaceHandle(owner, handle)
+      let command: McpTestCommand
+      switch (action) {
+        case 'status':
+          object(payload, ['handle', 'action'])
+          command = { handle, action }
+          break
+        case 'configure': {
+          object(payload, ['handle', 'action', 'policy'])
+          if (data.policy === null) { command = { handle, action, policy: null }; break }
+          const policy = object(data.policy, ['environmentId', 'origin'])
+          const { environmentId, origin } = policy
+          uuid(environmentId); text(origin)
+          if (origin.length > 2048) { throw new WorkspaceError('INVALID_REQUEST') }
+          const snapshot = await service.snapshot(owner, { handle })
+          if (!snapshot.environments.some(doc => doc.id === environmentId)) { throw new WorkspaceError('NOT_FOUND') }
+          command = { handle, action, policy: { environmentId, origin } }
+          break
+        }
+        case 'prepared': {
+          object(payload, ['handle', 'action', 'approvalId', 'request', 'revisionChanged'], ['handle', 'action', 'approvalId', 'request'])
+          uuid(data.approvalId)
+          if (data.request !== null) {
+            const prepared = object(data.request, ['url', 'headers', 'body'])
+            text(prepared.url)
+            if (prepared.url.length > 32768 || !Array.isArray(prepared.headers) || prepared.headers.length > 100) { throw new WorkspaceError('INVALID_REQUEST') }
+          }
+          if (data.revisionChanged !== undefined && (data.revisionChanged !== true || data.request !== null)) { throw new WorkspaceError('INVALID_REQUEST') }
+          command = { handle, action, approvalId: data.approvalId, request: data.request as McpPreparedRequest | null,
+            ...(data.revisionChanged ? { revisionChanged: true } : {}) }
+          break
+        }
+        case 'decide':
+          object(payload, ['handle', 'action', 'approvalId', 'approve'])
+          uuid(data.approvalId)
+          if (typeof data.approve !== 'boolean') { throw new WorkspaceError('INVALID_REQUEST') }
+          command = { handle, action, approvalId: data.approvalId, approve: data.approve }
+          break
+        default: throw new WorkspaceError('INVALID_REQUEST')
+      }
+      try { return workspaceMcp.testCommand(command) }
+      catch (error) {
+        if (error instanceof McpTestError) {
+          throw new WorkspaceError(error.code === 'BUSY' ? 'BUSY' : 'INVALID_REQUEST', error.message)
+        }
+        throw error
+      }
+    })
+  })
   ipcMain.handle('workspace:mcp-import-decision', (event, request: unknown) => {
     const trusted = !closeInProgress && isTrustedIpcSender(event, mainWindow?.webContents ?? null, devUrl)
     const owner = { windowId: event.sender.id, frame: event.senderFrame! }
@@ -132,7 +191,8 @@ function registerWorkspaceIpc() {
       }
       if (action === 'status') { return workspaceMcp.status(handle) }
       return workspaceMcp.start(handle, () => service.snapshot(owner, { handle }),
-        (operationId, revision, changes) => service.commitMcpImport(owner, handle, operationId, revision, changes))
+        (operationId, revision, changes) => service.commitMcpImport(owner, handle, operationId, revision, changes),
+        (http, revision, signal) => service.executeHttp(owner, { ...http, handle }, { revision, signal }))
     })
   })
   ipcMain.handle('http:execute', (event, request: unknown) => {
@@ -277,9 +337,10 @@ async function requestClose() {
   try {
     const state = await queryCloseState(window)
     if (window.isDestroyed()) { return }
-    if (!state || state.dirty || state.running) {
+    const running = state?.running || workspaceMcp.isTestRunning()
+    if (!state || state.dirty || running) {
       const detail = !state ? '화면의 종료 상태를 확인할 수 없습니다. 저장하지 않은 내용이 사라질 수 있습니다.'
-        : [state.dirty ? '미저장 변경이 사라집니다.' : '', state.running ? '실행 중인 요청을 중단합니다.' : ''].filter(Boolean).join(' ')
+        : [state.dirty ? '미저장 변경이 사라집니다.' : '', running ? '실행 중인 요청을 중단합니다.' : ''].filter(Boolean).join(' ')
       const result = await dialog.showMessageBox(window, {
         type: 'warning', title: 'APIDOC 종료', message: '앱을 종료하시겠습니까?', detail,
         buttons: ['취소', '종료'], defaultId: 0, cancelId: 0, noLink: true,

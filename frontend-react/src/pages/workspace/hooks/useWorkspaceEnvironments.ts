@@ -13,7 +13,8 @@ export function useWorkspaceEnvironments({ getSnapshot, persistTree, hasEnvironm
   const [environmentSecrets, setEnvironmentSecrets] = useState<ReadonlyMap<string, string>>(() => new Map())
 
   const hasSecret = (environmentId: string, reference: string) => environmentSecrets.has(`${environmentId}:${reference}`)
-  const lookupSecret = (reference: string) => activeEnvironment && environmentSecrets.get(`${activeEnvironment.id}:${reference}`)
+  const lookupEnvironmentSecret = (environmentId: string, reference: string) => environmentSecrets.get(`${environmentId}:${reference}`)
+  const lookupSecret = (reference: string) => activeEnvironment && lookupEnvironmentSecret(activeEnvironment.id, reference)
 
   /** 현재 환경에 남아 있는 참조만 유지하고, 전달된 세션 비밀값 편집을 적용합니다. */
   function retainEnvironmentSecrets(environments: Environment[], edits: EnvironmentSecretEdit[] = []) {
@@ -75,5 +76,5 @@ export function useWorkspaceEnvironments({ getSnapshot, persistTree, hasEnvironm
     return error
   }
 
-  return { activeEnvironment, setActiveEnvironment, hasSecret, lookupSecret, retainEnvironmentSecrets, saveEnvironments }
+  return { activeEnvironment, setActiveEnvironment, hasSecret, lookupSecret, lookupEnvironmentSecret, retainEnvironmentSecrets, saveEnvironments }
 }
