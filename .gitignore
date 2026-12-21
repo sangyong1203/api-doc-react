@@ -10,3 +10,4 @@ out/
 !.env.example
 *.local
 npm-debug.log*
+.DS_Store
