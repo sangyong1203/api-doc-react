@@ -60,7 +60,7 @@ function RequestFields({ fields, specs = {}, path = false, query = false, header
         </div>
       )}
       <div className="fields-table-frame shrink-0 overflow-hidden">
-        <Table className={onSpecChange ? `fields-table ${query ? 'min-w-[1080px]' : 'min-w-[900px]'} [&_input]:bg-transparent!` : `fields-table [&_input]:bg-transparent! ${headers ? 'request-headers-table' : ''}`} aria-label={label}>
+        <Table className={onSpecChange ? `fields-table ${query ? 'min-w-[1080px]!' : 'min-w-[900px]'} [&_input]:bg-transparent!` : `fields-table [&_input]:bg-transparent! ${headers ? 'request-headers-table' : ''}`} aria-label={label}>
           <TableHeader className="fields-table-header bg-muted/50">
             <TableRow>
               <TableHead className="field-action-cell"><span className="sr-only">사용</span></TableHead>
@@ -68,7 +68,7 @@ function RequestFields({ fields, specs = {}, path = false, query = false, header
               {onSpecChange && <><TableHead className="w-12 text-center">필수</TableHead><TableHead className="w-44">타입</TableHead></>}
               <TableHead className={query ? 'w-[30%]' : undefined}>값</TableHead>
               {onSpecChange && <TableHead>설명</TableHead>}
-              <TableHead className="field-action-cell"><span className="sr-only">삭제</span></TableHead>
+              <TableHead className={query ? 'field-action-cell query-action-column sticky right-0 z-10 bg-muted' : 'field-action-cell'}><span className="sr-only">삭제</span></TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -123,10 +123,11 @@ function RequestFields({ fields, specs = {}, path = false, query = false, header
                   {error && !(spec.required && !field.value.trim()) && <span className="field-value-error block whitespace-normal text-xs text-error" role="status">{error}</span>}
                 </TableCell>
                 {onSpecChange && <TableCell><Input aria-label={`${label} ${index + 1}행 설명`} value={spec.description} onChange={(event) => onSpecChange(field.id, { ...spec, description: event.target.value })} /></TableCell>}
-                <TableCell className="pt-3">
+                <TableCell className={query ? 'query-action-column sticky right-0 z-10 bg-muted pt-3' : 'pt-3'}>
                   <Button
                     variant="ghost"
                     size="icon-xs"
+                    className={query ? 'query-field-delete border-0' : undefined}
                     aria-label={`${label} ${index + 1}행 삭제`}
                     onClick={() => onChange(fields.filter((item) => item.id !== field.id))}
                   >
