@@ -1,8 +1,9 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, safeStorage } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { formatMcpConfig } from '../src/types/desktopData.js'
 import type { McpPreparedRequest, McpTestCommand } from '../src/types/desktopData.js'
 import { object, text, uuid } from './personal-data/personal-data-validation.cjs'
 import { McpTestError } from './workspace/workspace-mcp-test.cjs'
@@ -177,6 +178,18 @@ function registerWorkspaceIpc() {
       const { handle } = payload
       service.assertWorkspaceHandle(owner, handle)
       return workspaceMcp.preview(handle)
+    })
+  })
+  ipcMain.handle('workspace:mcp-copy-config', (event, request: unknown) => {
+    const trusted = !closeInProgress && isTrustedIpcSender(event, mainWindow?.webContents ?? null, devUrl)
+    return workspaceResult(request, trusted, payload => {
+      const { handle, client } = object(payload, ['handle', 'client'])
+      if (handle !== null) { uuid(handle) }
+      if (client !== 'codex' && client !== 'antigravity') { throw new WorkspaceError('INVALID_REQUEST') }
+      const connection = workspaceMcp.status(handle)
+      if (!connection) { throw new WorkspaceError('WORKSPACE_NOT_OPEN', 'MCP 연결을 먼저 켜 주세요.') }
+      clipboard.writeText(formatMcpConfig(client, connection))
+      return Promise.resolve(null)
     })
   })
   ipcMain.handle('workspace:mcp-connection', (event, request: unknown) => {

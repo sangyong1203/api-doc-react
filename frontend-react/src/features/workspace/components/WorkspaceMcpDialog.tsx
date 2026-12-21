@@ -6,7 +6,8 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { WorkspaceMcpTestPanel, type McpTestPanelProps } from './WorkspaceMcpTestPanel'
 import { WorkspaceMcpPreview } from './WorkspaceMcpPreview'
-import type { McpConnection, McpConnectionRequest, McpImportApproval, McpPreview } from '@/types/desktopData'
+import { formatMcpConfig } from '@/types/desktopData'
+import type { McpClient, McpConnection, McpConnectionRequest, McpImportApproval, McpPreview } from '@/types/desktopData'
 
 type McpDialogProps = { handle: string | null; testPanel: McpTestPanelProps; onDecision: (previewId: string, approve: boolean) => Promise<McpImportApproval> }
 
@@ -73,25 +74,34 @@ export function WorkspaceMcpDialog({ handle, onDecision, testPanel }: McpDialogP
     }
   }
 
-  async function copy(value: string, label: string) {
+  async function copy(client: McpClient, value: string, label: string) {
     setError('')
     setMessage('')
     setManualCopy(null)
     try {
-      await navigator.clipboard.writeText(value)
+      const desktop = window.apidocDesktop?.workspace
+      const result = await desktop?.mcpCopyConfig({ requestId: crypto.randomUUID(), payload: { handle, client } })
+      if (!result?.ok) { throw new Error('클립보드에 복사할 수 없습니다.') }
       setMessage(`${label}을(를) 복사했습니다.`)
     } catch {
       setManualCopy({ value, label })
     }
   }
 
-  function renderConfig(value: string, label: string) {
-    const example = connection ? value.replace(connection.token, '<인증 토큰>') : value
+  function renderConfig(client: McpClient, label: string, activeConnection: McpConnection) {
+    const value = formatMcpConfig(client, activeConnection)
+    const example = value.replace(activeConnection.token, '<인증 토큰>')
     return (
       <div className="workspace-mcp-copy-block min-w-0 overflow-hidden rounded-lg border bg-muted/40">
-        <div className="workspace-mcp-copy-toolbar flex justify-end border-b px-3 py-2">
+        <div className="workspace-mcp-copy-toolbar flex items-center justify-end gap-2 border-b px-3 py-2">
+          {manualCopy?.label === label && (
+            <p className="workspace-mcp-copy-error mr-auto text-sm text-destructive" role="alert">
+              자동 복사에 실패했습니다. 표시된 코드를 선택해 복사하세요.
+            </p>
+          )}
+          {message && <p className="workspace-mcp-message mr-auto text-sm text-muted-foreground" role="status">{message}</p>}
           <Button className="workspace-mcp-copy" variant="ghost" size="sm" disabled={busy}
-            aria-label={`${label} 복사`} onClick={() => void copy(value, label)}>
+            aria-label={`${label} 복사`} onClick={() => void copy(client, value, label)}>
             <Copy aria-hidden="true" />
             복사
           </Button>
@@ -136,37 +146,33 @@ export function WorkspaceMcpDialog({ handle, onDecision, testPanel }: McpDialogP
               <p className="workspace-mcp-port text-sm text-muted-foreground">사용 중인 포트 <code>{new URL(connection.url).port}</code></p>
               <Tabs className="min-w-0 gap-4" defaultValue="codex" onValueChange={() => { setManualCopy(null); setMessage(''); setError('') }}>
                 <TabsList aria-label="MCP 클라이언트">
-                  <TabsTrigger value="codex">Codex 설정</TabsTrigger>
-                  <TabsTrigger value="antigravity">Antigravity 설정</TabsTrigger>
+                  <TabsTrigger value="codex">Codex(VS Code) 설정</TabsTrigger>
+                  <TabsTrigger value="antigravity">Antigravity IDE 설정</TabsTrigger>
                 </TabsList>
                 <TabsContent value="codex" className="workspace-mcp-client-guide min-w-0 space-y-5">
                   <div className="workspace-mcp-step space-y-1">
                     <h3 className="text-sm font-semibold">STEP 1.</h3>
-                    <p className="text-sm leading-relaxed text-muted-foreground">아래 설정 코드를 복사해서 개인 <code className="whitespace-nowrap rounded bg-muted px-1.5 py-0.5 text-foreground">~/.codex/config.toml</code>에 붙여넣으세요. 기존 설정이 있으면 해당 코드를 교체하세요.</p>
+                    <p className="text-sm leading-relaxed text-muted-foreground">VS Code의 Codex에 연결하려면 아래 설정 코드를 복사해 <code className="whitespace-nowrap rounded bg-muted px-1.5 py-0.5 text-foreground">~/.codex/config.toml</code>파일에 붙여넣으세요. 기존 설정이 있으면 해당 코드를 교체하세요.</p>
                   </div>
-                  {renderConfig(
-                    `[mcp_servers.apidoc]\nurl = "${connection.url}"\nhttp_headers = { Authorization = "Bearer ${connection.token}" }\n`, 'Codex 설정',
-                  )}
+                  {renderConfig('codex', 'Codex 설정', connection)}
                   <div className="workspace-mcp-step space-y-1">
                     <h3 className="text-sm font-semibold">STEP 2.</h3>
                     <p className="text-sm leading-relaxed text-muted-foreground">
                       VS Code 명령 팔레트를 여세요.
-                      {' '}<span className="whitespace-nowrap">macOS는 <kbd className="text-foreground">⌘⇧P</kbd></span>,
-                      {' '}<span className="whitespace-nowrap">Windows는 <kbd className="text-foreground">Ctrl+Shift+P</kbd></span>를 누르세요.
+                      {' '}<span className="whitespace-nowrap">macOS는 <kbd className="text-foreground">⌘⇧P</kbd></span>
+                      {' '}<span className="whitespace-nowrap">( Windows는 <kbd className="text-foreground">Ctrl+Shift+P</kbd></span> )를 누르세요.
                     </p>
                     <p className="text-sm leading-relaxed text-muted-foreground">
-                      <code className="whitespace-nowrap text-foreground">Developer: Reload Window</code>를 실행하세요.
+                      <code className="whitespace-nowrap text-foreground">Developer: Reload Window</code>를 입력해 실행하세요.
                     </p>
                   </div>
                 </TabsContent>
                 <TabsContent value="antigravity" className="workspace-mcp-client-guide min-w-0 space-y-5">
                   <div className="workspace-mcp-step space-y-1">
                     <h3 className="text-sm font-semibold">STEP 1.</h3>
-                    <p className="text-sm leading-relaxed text-muted-foreground">코드 오른쪽의 <strong>복사</strong> 버튼을 눌러 APIDoc의 MCP 주소와 인증 토큰이 포함된 설정 코드를 복사하세요. <strong>MCP Servers → Manage MCP Servers → View raw config</strong>를 여세요.</p>
+                    <p className="text-sm leading-relaxed text-muted-foreground">코드 오른쪽의 <strong>복사</strong> 버튼을 눌러 APIDoc의 MCP 주소와 인증 토큰이 포함된 설정 코드를 복사하세요. Antigravity IDE에서 <strong>MCP Servers → Manage MCP Servers → View raw config</strong>를 여세요.</p>
                   </div>
-                  {renderConfig(JSON.stringify({
-                    mcpServers: { apidoc: { serverUrl: connection.url, headers: { Authorization: `Bearer ${connection.token}` } } },
-                  }, null, 2), 'Antigravity 설정')}
+                  {renderConfig('antigravity', 'Antigravity 설정', connection)}
                   <div className="workspace-mcp-step space-y-1">
                     <h3 className="text-sm font-semibold">STEP 2.</h3>
                     <p className="text-sm leading-relaxed text-muted-foreground">개인 <code>mcp_config.json</code>을 편집하세요. 이미 <code>mcpServers</code>가 있으면 그 안의 <code>apidoc</code> 항목을 추가하거나 교체하세요.</p>
@@ -183,7 +189,6 @@ export function WorkspaceMcpDialog({ handle, onDecision, testPanel }: McpDialogP
               {connection ? '연결 끄기' : '연결 켜기'}
             </Button>
           </div>
-          {message && <p className="workspace-mcp-message text-sm" role="status">{message}</p>}
           {error && <p className="workspace-mcp-error text-sm text-destructive" role="alert">{error}</p>}
         </>}
       </DialogContent>

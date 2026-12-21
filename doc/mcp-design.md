@@ -1,4 +1,4 @@
-# APIDoc MCP 연결·도구 계약
+# Apidoc MCP 연결·도구 계약
 
 관련 기능 [12. MCP 기반 API 등록·테스트](plan.md#12-mcp-기반-api-등록테스트) · [개발 진행 현황](progress.md)
 
@@ -83,7 +83,7 @@
 
 Forge의 Windows x64 포터블 패키지는 Windows 런타임 사전 검증에 사용할 수 있다. NSIS 설치 프로그램을 통한 검증은 [설치 및 배포](progress/10-release.md#1003-windows-pc-앱-설치업데이트제거)의 설치본을 사용한다.
 
-아래 내용을 별도 테스트 프로젝트의 `orders-server.mjs`로 저장하고 `node orders-server.mjs`로 실행한다. APIDoc 개발 환경의 `baseUrl`은 `http://127.0.0.1:4319`로 설정한다.
+아래 내용을 별도 테스트 프로젝트의 `orders-server.mjs`로 저장하고 `node orders-server.mjs`로 실행한다. Apidoc 개발 환경의 `baseUrl`은 `http://127.0.0.1:4319`로 설정한다.
 
 ```js
 import { createServer } from 'node:http'

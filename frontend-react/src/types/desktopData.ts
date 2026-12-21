@@ -3,6 +3,19 @@ export type EntityId = string
 /** Main이 발급한 창·문서 수명 범위의 난수 핸들. 재실행·화면 재로드 후 재사용하지 않습니다. */
 export type WorkspaceHandle = string
 export type McpConnection = { url: string; token: string }
+export type McpClient = 'codex' | 'antigravity'
+export type McpCopyConfigRequest = { handle: WorkspaceHandle | null; client: McpClient }
+
+export function formatMcpConfig(client: McpClient, connection: McpConnection): string {
+  const authorization = `Bearer ${connection.token}`
+  if (client === 'codex') {
+    return `[mcp_servers.apidoc]\nurl = "${connection.url}"\nhttp_headers = { Authorization = "${authorization}" }\n`
+  }
+  return JSON.stringify({
+    mcpServers: { apidoc: { serverUrl: connection.url, headers: { Authorization: authorization } } },
+  }, null, 2)
+}
+
 export type McpPreviewChange = { field: string; previous: string | null; proposed: string | null }
 export type McpImportChoice = { candidateId: EntityId; action: 'add' } | { candidateId: EntityId; action: 'update'; apiId: EntityId }
 export type McpImportApproval = {
@@ -250,6 +263,7 @@ export type DesktopDataApi = {
     mcpTest: (request: DesktopRequest<McpTestCommand>) => Promise<DesktopResult<McpTestState>>
     onMcpWorkspaceCreated: (listener: (selection: Extract<WorkspaceSelection, { status: 'opened' }>) => void) => () => void
     onMcpCollectionCreated: (listener: (handle: WorkspaceHandle) => void) => () => void
+    mcpCopyConfig: (request: DesktopRequest<McpCopyConfigRequest>) => Promise<DesktopResult<null>>
     mcpConnection: (request: DesktopRequest<McpConnectionRequest>) => Promise<DesktopResult<McpConnection | null>>
     open: (request: DesktopRequest<OpenWorkspace>) => Promise<DesktopResult<WorkspaceSelection>>
     create: (request: DesktopRequest<{ name: string }>) => Promise<DesktopResult<WorkspaceSelection>>

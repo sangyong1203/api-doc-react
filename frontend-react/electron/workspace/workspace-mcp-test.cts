@@ -133,10 +133,10 @@ export class WorkspaceMcpTests {
     const prior = this.existing(input)
     if (prior) { return prior }
     if (!this.runHttp || this.policy?.environmentId !== input.environmentId) {
-      throw new McpTestError('DESTINATION_DENIED', 'Enable this development environment in APIDoc before testing.')
+      throw new McpTestError('DESTINATION_DENIED', 'Enable this development environment in Apidoc before testing.')
     }
     if (this.current && activeStatuses.has(this.current.job.status)) {
-      throw new McpTestError('BUSY', 'Finish the current APIDoc test first.')
+      throw new McpTestError('BUSY', 'Finish the current Apidoc test first.')
     }
     const apiDoc = snapshot.apis.find(doc => doc.id === input.apiId)
     const envDoc = snapshot.environments.find(doc => doc.id === input.environmentId)

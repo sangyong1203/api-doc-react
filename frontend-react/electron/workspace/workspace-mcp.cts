@@ -204,11 +204,11 @@ export class WorkspaceMcp {
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
       mcp.setRequestHandler(ListToolsRequestSchema, () => ({
         tools: [...(setup ? [
-          { name: 'create_workspace', description: 'Create a workspace when none is connected. APIDoc asks the user to select its folder. Call only at the user’s request.', inputSchema: nameInputSchema },
+          { name: 'create_workspace', description: 'Create a workspace when none is connected. Apidoc asks the user to select its folder. Call only at the user’s request.', inputSchema: nameInputSchema },
           { name: 'create_collection', description: 'Create a collection in the connected workspace, or return the existing collection with the same name. Call only at the user’s request.', inputSchema: nameInputSchema },
         ] : []), {
           name: 'list_apis',
-          description: 'List saved APIDoc APIs, payload presets and environments in the connected workspace.',
+          description: 'List saved Apidoc APIs, payload presets and environments in the connected workspace.',
           inputSchema: { type: 'object', properties: { collectionId: { type: 'string', pattern: collectionIdPattern } }, additionalProperties: false },
           outputSchema: {
             type: 'object',
@@ -232,7 +232,7 @@ export class WorkspaceMcp {
           annotations: { readOnlyHint: true, openWorldHint: false },
         }, {
           name: 'preview_import',
-          description: 'Compare API definitions with one APIDoc collection without saving. Use list_apis to find the collection. Prefer OpenAPI 3.1 from the target project, resolve local references, and check routes, controllers and DTOs. Send project-relative source file and line for each API. Include only confirmed parameters, body and responses. Put ambiguities in reviewNotes. Report the summary and direct the user to MCP connection > Import preview.',
+          description: 'Compare API definitions with one Apidoc collection without saving. Use list_apis to find the collection. Prefer OpenAPI 3.1 from the target project, resolve local references, and check routes, controllers and DTOs. Send project-relative source file and line for each API. Include only confirmed parameters, body and responses. Put ambiguities in reviewNotes. Report the summary and direct the user to MCP connection > Import preview.',
           inputSchema: previewInputSchema,
           outputSchema: { type: 'object', required: ['ok'], properties: {
             ok: { type: 'boolean' },
@@ -242,12 +242,12 @@ export class WorkspaceMcp {
           annotations: { openWorldHint: false, destructiveHint: false },
         }, {
           name: 'apply_import',
-          description: "Submit the user's add/update decisions for the latest preview, then ask them to approve in APIDoc. Provide candidateId and action for each selected API, and the exact existing apiId for updates. Omit selections to check the same request after approval. Never infer an ambiguous target.",
+          description: "Submit the user's add/update decisions for the latest preview, then ask them to approve in Apidoc. Provide candidateId and action for each selected API, and the exact existing apiId for updates. Omit selections to check the same request after approval. Never infer an ambiguous target.",
           inputSchema: importInputSchema,
           annotations: { openWorldHint: false, destructiveHint: false },
         }, {
           name: 'run_api_test',
-          description: 'Run one saved API with a saved preset and an allowed APIDoc development environment. Use a fresh UUID requestId and optionally expect a status and JSON Pointer field types. Poll with only approvalId until completed, rejected, or failed. If pending_approval, tell the user to approve via APIDoc MCP connection > Test request. The result includes status, duration and checks.',
+          description: 'Run one saved API with a saved preset and an allowed Apidoc development environment. Use a fresh UUID requestId and optionally expect a status and JSON Pointer field types. Poll with only approvalId until completed, rejected, or failed. If pending_approval, tell the user to approve via Apidoc MCP connection > Test request. The result includes status, duration and checks.',
           inputSchema: testInputSchema,
           outputSchema: { type: 'object', required: ['ok'], properties: {
             ok: { type: 'boolean' },
@@ -303,7 +303,7 @@ export class WorkspaceMcp {
             return result({ ok: true, data: { status: 'created', id, name: normalized } })
           } catch (error) {
             return error instanceof WorkspaceError ? failure(error.code, error.message)
-              : failure('WORKSPACE_UNAVAILABLE', 'APIDoc could not complete the setup.')
+              : failure('WORKSPACE_UNAVAILABLE', 'Apidoc could not complete the setup.')
           }
         }
 
