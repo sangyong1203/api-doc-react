@@ -152,15 +152,14 @@ export function WorkspaceMcpDialog({ handle, onDecision, testPanel }: McpDialogP
                 <TabsContent value="codex" className="workspace-mcp-client-guide min-w-0 space-y-5">
                   <div className="workspace-mcp-step space-y-1">
                     <h3 className="text-sm font-semibold">STEP 1.</h3>
-                    <p className="text-sm leading-relaxed text-muted-foreground">VS Code의 Codex에 연결하려면 아래 설정 코드를 복사해 <code className="whitespace-nowrap rounded bg-muted px-1.5 py-0.5 text-foreground">~/.codex/config.toml</code>파일에 붙여넣으세요. 기존 설정이 있으면 해당 코드를 교체하세요.</p>
+                    <p className="text-sm leading-relaxed text-muted-foreground">VS Code의 Codex에 연결하려면 아래 설정 코드를 복사해 <code className="whitespace-nowrap rounded bg-muted px-1.5 py-0.5 text-foreground">~/.codex/config.toml</code> 파일에 붙여넣으세요. 기존 <code>apidoc</code> 설정이 있으면 해당 블록을 교체하세요.</p>
                   </div>
                   {renderConfig('codex', 'Codex 설정', connection)}
                   <div className="workspace-mcp-step space-y-1">
                     <h3 className="text-sm font-semibold">STEP 2.</h3>
                     <p className="text-sm leading-relaxed text-muted-foreground">
-                      VS Code 명령 팔레트를 여세요.
-                      {' '}<span className="whitespace-nowrap">macOS는 <kbd className="text-foreground">⌘⇧P</kbd></span>
-                      {' '}<span className="whitespace-nowrap">( Windows는 <kbd className="text-foreground">Ctrl+Shift+P</kbd></span> )를 누르세요.
+                      <span className="whitespace-nowrap">macOS는 <kbd className="text-foreground">⌘⇧P</kbd></span>,
+                      {' '}<span className="whitespace-nowrap">Windows는 <kbd className="text-foreground">Ctrl+Shift+P</kbd></span>를 눌러 VS Code 명령 팔레트를 여세요.
                     </p>
                     <p className="text-sm leading-relaxed text-muted-foreground">
                       <code className="whitespace-nowrap text-foreground">Developer: Reload Window</code>를 입력해 실행하세요.
@@ -170,12 +169,16 @@ export function WorkspaceMcpDialog({ handle, onDecision, testPanel }: McpDialogP
                 <TabsContent value="antigravity" className="workspace-mcp-client-guide min-w-0 space-y-5">
                   <div className="workspace-mcp-step space-y-1">
                     <h3 className="text-sm font-semibold">STEP 1.</h3>
-                    <p className="text-sm leading-relaxed text-muted-foreground">코드 오른쪽의 <strong>복사</strong> 버튼을 눌러 APIDoc의 MCP 주소와 인증 토큰이 포함된 설정 코드를 복사하세요. Antigravity IDE에서 <strong>MCP Servers → Manage MCP Servers → View raw config</strong>를 여세요.</p>
+                    <p className="text-sm leading-relaxed text-muted-foreground">아래 코드 블록에 <strong className="whitespace-nowrap text-foreground">복사</strong> 버튼을 눌러 설정 코드를 복사하세요.</p>
                   </div>
                   {renderConfig('antigravity', 'Antigravity 설정', connection)}
                   <div className="workspace-mcp-step space-y-1">
                     <h3 className="text-sm font-semibold">STEP 2.</h3>
-                    <p className="text-sm leading-relaxed text-muted-foreground">개인 <code>mcp_config.json</code>을 편집하세요. 이미 <code>mcpServers</code>가 있으면 그 안의 <code>apidoc</code> 항목을 추가하거나 교체하세요.</p>
+                    <p className="text-sm leading-relaxed text-muted-foreground">Antigravity IDE에서 <strong className="whitespace-nowrap text-foreground">MCP Servers → Manage MCP Servers → View raw config</strong>를 여세요.</p>
+                  </div>
+                  <div className="workspace-mcp-step space-y-1">
+                    <h3 className="text-sm font-semibold">STEP 3.</h3>
+                    <p className="text-sm leading-relaxed text-muted-foreground"><code className="whitespace-nowrap text-foreground">mcp_config.json</code>에 설정 코드를 붙여넣으세요. 기존 <code>apidoc</code> 설정이 있으면 해당 항목만 교체하세요.</p>
                   </div>
                 </TabsContent>
               </Tabs>
