@@ -34,7 +34,9 @@ function fieldType(type: unknown): FieldType {
   }
 }
 
-function mergeFields(current: BodyField[], schema: Record<string, unknown>, parentId: string | null = null, depth = 0) {
+type BodyInputValues = SharedApi['presets'][number]['values']['body']['fields']
+
+function mergeFields(current: BodyField[], schema: Record<string, unknown>, parentId: string | null = null, depth = 0, samples?: BodyInputValues) {
   if (depth > 10 || ['$ref', 'allOf', 'anyOf', 'oneOf'].some(key => Object.hasOwn(schema, key))) {
     throw new WorkspaceError('DOCUMENT_INVALID', '본문과 응답의 참조 또는 복합 스키마를 해석한 뒤 다시 분석해 주세요.')
   }
@@ -55,6 +57,9 @@ function mergeFields(current: BodyField[], schema: Record<string, unknown>, pare
     const field = { id: existing?.id ?? randomUUID(), parentId, name, type, required: required.includes(name),
       description: existing?.description ?? '' }
     if (existing) { Object.assign(existing, field) } else { current.push(field) }
+    if (samples && field.required && !['object', 'array', 'object array'].includes(type)) {
+      samples[field.id] = sampleValue(type, node)
+    }
     if (isObjectArray) {
       const items = current.filter(child => child.parentId === field.id)
       if (!items.length) {
@@ -62,9 +67,9 @@ function mergeFields(current: BodyField[], schema: Record<string, unknown>, pare
         current.push(item)
         items.push(item)
       }
-      for (const item of items) { mergeFields(current, node.items, item.id, depth + 1) }
+      for (const item of items) { mergeFields(current, node.items, item.id, depth + 1, samples) }
     } else {
-      mergeFields(current, node, field.id, depth + 1)
+      mergeFields(current, node, field.id, depth + 1, samples)
     }
   }
 }
@@ -78,27 +83,50 @@ function mergeParameter(fields: SharedField[], parameter: Candidate['parameters'
     ...(parameter.in === 'query' ? { arrayFormat: 'repeat' as const } : {}) }) }
 }
 
-function mergeObjectSchema(fields: BodyField[], schema: Record<string, unknown>) {
+function mergeObjectSchema(fields: BodyField[], schema: Record<string, unknown>, samples?: BodyInputValues) {
   const root = fields.find(field => field.parentId === null)
   if (root && root.type !== 'object') {
     throw new WorkspaceError('DOCUMENT_INVALID', '기존 본문 또는 응답의 최상위 타입이 객체가 아닙니다.')
   }
   const objectRoot = root ?? { id: randomUUID(), parentId: null, name: '$', type: 'object' as const, required: false, description: '' }
   if (!root) { fields.push(objectRoot) }
-  mergeFields(fields, schema, objectRoot.id)
+  mergeFields(fields, schema, objectRoot.id, 0, samples)
 }
 
-/** 새 API의 필수 입력은 개발 환경에서 채울 변수 자리표시자로 초기화합니다. */
-function initializeRequiredInputs(api: SharedApi) {
+/** 입력 세트가 사용하는 문자열 형식으로 샘플을 만든다. JSON 스키마는 본문에 전달된다. */
+function sampleValue(type: FieldType, schema?: Record<string, unknown>): string {
+  const allowed = Array.isArray(schema?.enum) ? schema.enum : []
+  switch (type) {
+    case 'number': return String(allowed.find(value => typeof value === 'number') ?? 1)
+    case 'boolean': return String(allowed.find(value => typeof value === 'boolean') ?? true)
+    case 'null': return 'null'
+    case 'string array': case 'number array': case 'boolean array': {
+      const itemType = type === 'string array' ? 'string' : type === 'number array' ? 'number' : 'boolean'
+      const items = schema?.items
+      const item = sampleValue(itemType, items && typeof items === 'object' && !Array.isArray(items) ? items as Record<string, unknown> : undefined)
+      return itemType === 'string' ? JSON.stringify([item]) : `[${item}]`
+    }
+    case 'string': {
+      const choice = allowed.find(value => typeof value === 'string')
+      if (choice !== undefined) { return choice }
+      switch (schema?.format) {
+        case 'date': return '2026-01-01'
+        case 'date-time': return '2026-01-01T00:00:00Z'
+        case 'time': return '00:00:00Z'
+        default: return 'example'
+      }
+    }
+    default: return ''
+  }
+}
+
+/** 신규 API의 필수 Path·Query 필드를 기본 입력 세트에 채운다. */
+function initializeRequiredParameters(api: SharedApi) {
   const { values } = api.presets[0]
-  const placeholder = (name: string, id: string) => `{{${/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(name) ? name : 'field_' + id}}}`
   for (const location of ['path', 'query'] as const) {
     for (const field of api.request[location].filter(field => field.required)) {
-      values[location][field.id] = { enabled: true, value: placeholder(field.name, field.id) }
+      values[location][field.id] = { enabled: true, value: sampleValue(field.type) }
     }
-  }
-  for (const field of api.request.body.json.filter(field => field.required && !['object', 'array', 'object array'].includes(field.type))) {
-    values.body.fields[field.id] = placeholder(field.name, field.id)
   }
 }
 
@@ -140,7 +168,7 @@ function convertCandidate(candidate: Candidate, existing?: SharedApi): SharedApi
       throw new WorkspaceError('DOCUMENT_INVALID', '자동 반영은 본문을 보낼 수 있는 메서드의 JSON 객체 요청을 지원합니다.')
     }
     api.request.body.format = 'json'
-    mergeObjectSchema(api.request.body.json, candidate.requestBody.schema)
+    mergeObjectSchema(api.request.body.json, candidate.requestBody.schema, existing ? undefined : api.presets[0].values.body.fields)
   }
   const successful = candidate.responses.filter(response => response.status >= 200 && response.status < 300 && response.schema)
   if (successful.length > 1) {
@@ -157,7 +185,7 @@ function convertCandidate(candidate: Candidate, existing?: SharedApi): SharedApi
       api.response.errors.push({ id: randomUUID(), status: String(response.status), name: `HTTP ${response.status}`, description: '', fields: [] })
     }
   }
-  if (!existing) { initializeRequiredInputs(api) }
+  if (!existing) { initializeRequiredParameters(api) }
   return api
 }
 

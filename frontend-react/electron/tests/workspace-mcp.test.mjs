@@ -130,7 +130,14 @@ test('MCP import queues explicit add and update choices and writes once after ap
     assert.deepEqual(update.presets, existing.presets)
     assert.match(update.url, /\/v2\/robots\//)
     const added = JSON.parse(changes.find(change => change.kind === 'api' && change.id !== existing.id).json)
-    assert.equal(added.url, '{{baseUrl}}/orders')
+    assert.equal(added.url, '{{baseUrl}}/orders/{{device_id}}')
+    const { values } = added.presets[0]
+    assert.deepEqual(values.path[added.request.path[0].id], { enabled: true, value: '1' })
+    assert.deepEqual(values.query[added.request.query[0].id], { enabled: true, value: 'true' })
+    const bodySamples = Object.fromEntries(added.request.body.json
+      .filter(field => Object.hasOwn(values.body.fields, field.id))
+      .map(field => [field.name, values.body.fields[field.id]]))
+    assert.deepEqual(bodySamples, { item: 'example', date: '2026-01-01', status: 'active', tags: '["alpha"]' })
     writes++
   })
   const client = new Client({ name: 'import-test', version: '1.0.0' })
@@ -140,8 +147,18 @@ test('MCP import queues explicit add and update choices and writes once after ap
   }))
   const preview = (await client.callTool({ name: 'preview_import', arguments: { collectionId, candidates: [
     { method: 'GET', path: '/v2/robots/{robotId}', name: existing.name, parameters: [], responses: [], source: { file: 'routes.mjs', line: 1 } },
-    { method: 'POST', path: '/orders', name: '주문 생성', parameters: [], responses: [],
-      requestBody: { mediaType: 'application/json', schema: { type: 'object', properties: { item: { type: 'string' } } } },
+    { method: 'POST', path: '/orders/{device_id}', name: '주문 생성', parameters: [
+      { in: 'path', name: 'device_id', type: 'integer', required: true },
+      { in: 'query', name: 'active', type: 'boolean', required: true },
+    ], responses: [], requestBody: { mediaType: 'application/json', schema: {
+      type: 'object', required: ['item', 'date', 'status', 'tags'], properties: {
+        item: { type: 'string' },
+        date: { type: 'string', format: 'date' },
+        status: { type: 'string', enum: ['active', 'inactive'] },
+        tags: { type: 'array', items: { type: 'string', enum: ['alpha'] } },
+        note: { type: 'string' },
+      },
+    } },
       source: { file: 'routes.mjs', line: 8 } },
   ] } })).structuredContent.data
   const { previewId, items } = preview
