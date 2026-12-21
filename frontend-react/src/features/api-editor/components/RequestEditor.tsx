@@ -64,9 +64,9 @@ function RequestFields({ fields, specs = {}, path = false, query = false, header
           <TableHeader className="fields-table-header bg-muted/50">
             <TableRow>
               <TableHead className="field-action-cell"><span className="sr-only">사용</span></TableHead>
-              <TableHead className={headers ? 'w-[32%]' : undefined}>{headers ? '헤더 이름' : '키'}</TableHead>
+              <TableHead className={headers ? 'w-[32%]' : query ? 'query-key-column w-[30%]' : undefined}>{headers ? '헤더 이름' : '키'}</TableHead>
               {onSpecChange && <><TableHead className="w-12 text-center">필수</TableHead><TableHead className="w-44">타입</TableHead></>}
-              <TableHead className={query ? 'w-[40%]' : undefined}>값</TableHead>
+              <TableHead className={query ? 'w-[30%]' : undefined}>값</TableHead>
               {onSpecChange && <TableHead>설명</TableHead>}
               <TableHead className="field-action-cell"><span className="sr-only">삭제</span></TableHead>
             </TableRow>
