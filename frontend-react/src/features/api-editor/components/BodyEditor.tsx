@@ -154,6 +154,8 @@ export function BodyEditor({ request, onChange, schemaOnly = false, hideToolbar 
             const label = `${schemaOnly ? '응답' : '본문'} ${field.parentId === null ? '값' : field.name}`
             const inheritedDisabled = !schemaOnly && parentDisabled(field)
             const enabled = !inheritedDisabled && request.bodyEnabled?.[field.id] !== false
+            const value = field.type === 'null' ? 'null' : values[field.id] ?? ''
+            const missingValue = enabled && field.required && !value.trim()
             return <TableRow key={field.id}>
               {!schemaOnly && <TableCell><Checkbox aria-label={`${label} 사용`} checked={enabled} disabled={inheritedDisabled}
                 onCheckedChange={(checked) => onChange({ ...request, bodyEnabled: { ...request.bodyEnabled, [field.id]: checked === true } })} /></TableCell>}
@@ -163,7 +165,7 @@ export function BodyEditor({ request, onChange, schemaOnly = false, hideToolbar 
               </div></TableCell>
               <TableCell className="required-cell px-0! text-center"><div className="required-checkbox flex w-full items-center justify-center"><Checkbox aria-label={`${label} 필수`} checked={field.required} onCheckedChange={(checked) => update(field, { required: checked === true })} /></div></TableCell>
               <TableCell><Select value={field.type} onValueChange={(type) => update(field, { type: type as FieldType })}><SelectTrigger className="field-type-select w-40 min-w-40 max-w-40 bg-transparent! hover:bg-transparent!" aria-label={`${label} 타입`}><SelectValue>{field.type === 'array' ? '타입 선택' : undefined}</SelectValue></SelectTrigger><SelectContent>{FIELD_TYPES.map((type) => <SelectItem key={type} value={type}>{type.endsWith(' array') ? `array (${type.split(' ')[0]})` : type}</SelectItem>)}</SelectContent></Select></TableCell>
-              {!schemaOnly && <TableCell>{container ? <span className="body-child-hint block whitespace-normal text-xs leading-relaxed text-muted-foreground">오른쪽 &quot;+&quot; 버튼을 클릭해 하위 필드를 추가하세요.</span> : <Input placeholder={fieldPlaceholder(field)} aria-required={field.required} aria-label={`${label} 값`} disabled={!enabled || field.type === 'null'} value={field.type === 'null' ? 'null' : values[field.id] ?? ''} onChange={(event) => onChange({ ...request, bodyValues: { ...values, [field.id]: event.target.value } })} />}</TableCell>}
+              {!schemaOnly && <TableCell>{container ? <span className="body-child-hint block whitespace-normal text-xs leading-relaxed text-muted-foreground">오른쪽 &quot;+&quot; 버튼을 클릭해 하위 필드를 추가하세요.</span> : <Input className="body-field-value" placeholder={fieldPlaceholder(field)} aria-required={field.required} aria-invalid={missingValue} aria-label={`${label} 값`} disabled={!enabled || field.type === 'null'} value={value} onChange={(event) => onChange({ ...request, bodyValues: { ...values, [field.id]: event.target.value } })} />}</TableCell>}
               <TableCell><Input aria-label={`${label} 설명`} value={field.description} onChange={(event) => update(field, { description: event.target.value })} /></TableCell>
               <TableCell><div className="body-field-actions flex">{container && <Button className="body-add-child [&_svg]:size-4" variant="ghost" size="icon-sm" aria-label={`${label} 하위 필드 추가`} onClick={() => add(field)}><Plus /></Button>}{field.parentId !== null && <Button variant="ghost" size="icon-xs" aria-label={`${label} 삭제`} onClick={() => requestDelete(field)}><Trash2 /></Button>}</div></TableCell>
             </TableRow>
