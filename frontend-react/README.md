@@ -41,9 +41,31 @@ Windows PowerShell에서 실행 정책 때문에 `npm`이 차단되면 `npm.cmd`
 
 ## PC 앱 실행과 패키징
 
-`frontend-react`에서 `npm.cmd run desktop:dev`로 실행합니다. 개발용 Vite는 `127.0.0.1:5176`부터 빈 포트를 사용하고, 앱 종료 시 함께 정리합니다. React 변경은 HMR로 반영하며 Main·Preload를 수정한 경우 개발 명령을 다시 실행합니다.
+아래 명령은 의존성 설치(`npm ci`)를 마친 뒤 `frontend-react`에서 실행합니다.
 
-`npm.cmd run desktop:package` 결과는 `out/APIDOC-win32-x64/APIDOC.exe`입니다. 패키징 전에는 이 폴더에서 실행 중인 앱을 종료해야 파일 점유 오류를 피할 수 있습니다. 이 폴더 전체가 있어야 실행할 수 있습니다. 설치 프로그램·서명·자동 업데이트는 후속 범위입니다. 배포본은 내장 화면을 `apidoc://app/`에서 로드하며 Vite 서버나 사용자 Node 설치가 필요하지 않습니다.
+### 개발 모드 실행
+
+`npm run desktop:dev`를 실행합니다. Windows PowerShell에서 `npm` 실행이 차단되면 `npm.cmd run desktop:dev`를 사용합니다. 개발용 Vite는 `127.0.0.1:5176`부터 빈 포트를 사용하고, 앱 종료 시 함께 정리합니다. React 변경은 HMR로 반영하며 Main·Preload를 수정한 경우 개발 명령을 다시 실행합니다.
+
+### Windows x64 패키징
+
+```powershell
+npm.cmd run desktop:package
+```
+
+빌드와 저장소 호환성 검사를 통과하면 `out/APIDOC-win32-x64/APIDOC.exe`가 생성됩니다. 이 명령의 대상은 Windows x64로 고정되어 있습니다. 다시 패키징하기 전에 실행 중인 앱을 종료하고, 다른 PC로 옮길 때는 `APIDOC-win32-x64` 폴더 전체를 복사합니다. Windows 설치 프로그램·서명·자동 업데이트는 후속 범위입니다.
+
+### macOS Apple Silicon 로컬 설치
+
+```bash
+npm run build && npm run desktop:compat-test && \
+  npx --no-install electron-forge package --platform=darwin --arch=arm64 && \
+  open out/APIDOC-darwin-arm64
+```
+
+Finder에서 `APIDOC.app`을 **응용 프로그램** 폴더로 드래그한 뒤 실행합니다. 같은 Mac에서 직접 빌드해 사용할 때는 `.dmg`, Developer ID 인증서, Apple 공증이 필요하지 않습니다. macOS 설치 파일과 정식 배포 검증 범위는 [개발 기획 10.07](../doc/plan.md)을 참고하세요.
+
+패키징한 앱은 내장 화면을 `apidoc://app/`에서 로드하며 실행할 때 Vite 서버나 별도의 Node.js 설치가 필요하지 않습니다.
 
 개발용 개인 데이터 경로는 `%APPDATA%/APIDOC Development`, 패키징 앱은 Electron의 `userData` 경로를 사용합니다. 앱을 다시 실행해 같은 작업 폴더를 열면 SQLite에 기록된 탭 설정과 저장 이력을 사용할 수 있습니다. 미저장 편집은 현재 앱 세션에서 유지됩니다. 이전 버전 데이터의 검증 범위는 [개인 저장소 설계](../doc/personal-storage-design.md#이전-버전-호환성-검증)를 참고하세요.
 

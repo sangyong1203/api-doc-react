@@ -16,6 +16,7 @@ export function WorkspaceMcpDialog({ handle, onDecision, testPanel }: McpDialogP
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const [manualCopy, setManualCopy] = useState<{ value: string; label: string } | null>(null)
 
   useEffect(() => {
     const workspace = window.apidocDesktop?.workspace
@@ -45,7 +46,10 @@ export function WorkspaceMcpDialog({ handle, onDecision, testPanel }: McpDialogP
       const result = await workspace.mcpConnection({ requestId: crypto.randomUUID(), payload: { handle, action } })
       if (result.ok) {
         setConnection(result.data)
-        if (!result.data || action === 'start') { setPreview(null) }
+        if (!result.data || action === 'start') {
+          setPreview(null)
+          setManualCopy(null)
+        }
       } else { setError(result.error.message) }
     } finally {
       setBusy(false)
@@ -69,11 +73,12 @@ export function WorkspaceMcpDialog({ handle, onDecision, testPanel }: McpDialogP
   async function copy(value: string, label: string) {
     setError('')
     setMessage('')
+    setManualCopy(null)
     try {
       await navigator.clipboard.writeText(value)
       setMessage(`${label}을(를) 복사했습니다.`)
     } catch {
-      setError('클립보드에 복사할 수 없습니다.')
+      setManualCopy({ value, label })
     }
   }
 
@@ -82,6 +87,7 @@ export function WorkspaceMcpDialog({ handle, onDecision, testPanel }: McpDialogP
       if (busy) { return }
       setOpen(next)
       setShowPreview(false)
+      setManualCopy(null)
       if (next) { void update('status') }
     }}>
       <DialogPrimitive.Trigger asChild>
@@ -113,6 +119,16 @@ export function WorkspaceMcpDialog({ handle, onDecision, testPanel }: McpDialogP
                 }, null, 2), 'Antigravity 설정')}>Antigravity 설정 복사</Button>
                 <Button variant="outline" size="sm" disabled={busy} onClick={() => void copy(connection.token, '연결 토큰')}>토큰 복사</Button>
               </div>
+              {manualCopy && (
+                <div className="workspace-mcp-manual-copy grid gap-1">
+                  <label htmlFor="mcp-manual-copy" className="text-sm">
+                    {manualCopy.label} · 아래 칸을 클릭하고 ⌘C 또는 Ctrl+C로 복사하세요.
+                  </label>
+                  <textarea id="mcp-manual-copy" className="workspace-mcp-manual-copy-text w-full rounded-md border bg-muted p-2 font-mono text-sm"
+                    readOnly rows={manualCopy.value.includes('\n') ? 4 : 2} value={manualCopy.value}
+                    onFocus={event => event.currentTarget.select()} onClick={event => event.currentTarget.select()} />
+                </div>
+              )}
             </div>
           )}
           {connection && <WorkspaceMcpTestPanel {...testPanel} />}
