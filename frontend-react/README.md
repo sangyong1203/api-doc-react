@@ -87,22 +87,30 @@ Finder에서 `APIDOC.app`을 **응용 프로그램** 폴더로 드래그한 뒤 
 
 ### MCP로 Codex·Antigravity 연결
 
-PC 앱에서 작업 폴더를 연 뒤 작업 공간 헤더의 **MCP 연결 → 연결 켜기**를 선택합니다. 같은 PC에서 실행 중인 클라이언트에 표시된 주소와 연결 토큰을 설정합니다.
+PC 앱을 열면 작업 공간이 없어도 MCP 서버가 자동으로 시작됩니다. 상단 **MCP**를 열고 같은 PC에서 사용하는 클라이언트의 설정 탭을 선택합니다. 복사한 설정에는 주소와 연결 토큰이 모두 포함됩니다.
 
-- **Codex**에서 **Codex 설정 복사**를 누르고 `config.toml`에 붙여 넣습니다. **토큰 복사**로 얻은 값을 Codex 프로세스에 전달되는 `APIDOC_MCP_TOKEN` 환경 변수에 설정한 뒤 연결을 다시 불러옵니다. [Codex MCP 설정](https://developers.openai.com/codex/mcp)
-- **Antigravity IDE**에서 **MCP Servers → Manage MCP Servers → View raw config**를 열고, **Antigravity 설정 복사**로 얻은 `apidoc` 항목을 개인 `mcp_config.json`의 `mcpServers`에 추가합니다. 복사한 설정에는 연결 토큰이 포함됩니다. [Antigravity MCP 설정](https://antigravity.google/docs/mcp/)
+- **Codex**에서 **Codex 설정 복사**를 누르고 개인 `~/.codex/config.toml`에 붙여 넣습니다. 기존 `apidoc` 설정이 있으면 해당 블록을 교체합니다. VS Code에서는 macOS `⌘⇧P`, Windows `Ctrl+Shift+P`로 명령 팔레트를 열고 `Developer: Reload Window`를 실행합니다. [Codex MCP 설정](https://developers.openai.com/codex/mcp)
+- **Antigravity IDE**에서 **Antigravity 설정 복사**를 누르고 **MCP Servers → Manage MCP Servers → View raw config**를 엽니다. 개인 `mcp_config.json`에 복사한 설정을 붙여 넣습니다. 이미 `mcpServers`가 있으면 그 안의 `apidoc` 항목만 추가하거나 교체합니다. [Antigravity MCP 설정](https://antigravity.google/docs/mcp/)
 
-연결 후 에이전트에 “APIDoc에 저장된 API 목록을 조회해 줘”라고 요청하면 `list_apis`로 API와 환경·입력 세트의 이름을 조회할 수 있습니다.
+#### 첫 작업 공간과 컬렉션 만들기
 
-1. 에이전트에서 대상 프로젝트를 열고 “이 프로젝트의 주문 API를 분석해서 APIDoc의 주문 컬렉션에 등록 미리보기로 보내 줘”라고 요청합니다. APIDoc의 **MCP 연결 → 미리보기 열기**에서 신규·변경·동일·충돌 상태와 소스 위치를 확인할 수 있습니다.
+1. 작업 공간이 없다면 에이전트에게 “APIDoc에 EMS 작업 공간을 만들어 줘”라고 요청합니다. APIDoc의 폴더 선택 창에서 저장할 폴더를 선택하면 새 작업 공간이 현재 MCP 연결에 연결됩니다. 기존 작업 공간은 앱에서 열어 사용할 수 있습니다.
+2. 에이전트에게 “APIDoc에 주문 컬렉션을 만들어 줘”라고 요청합니다. 같은 이름의 컬렉션이 있으면 해당 컬렉션을 사용합니다.
+3. “APIDoc에 저장된 API 목록을 조회해 줘”라고 요청해 연결을 확인합니다. 에이전트는 `list_apis`로 API와 환경·입력 세트의 이름을 조회할 수 있습니다.
+
+#### API 명세 등록
+
+1. 에이전트에서 대상 프로젝트를 열고 “이 프로젝트의 주문 API를 분석해서 APIDoc의 주문 컬렉션에 등록 미리보기로 보내 줘”라고 요청합니다. APIDoc의 **MCP → 미리보기 열기**에서 신규·변경·동일·충돌 상태와 소스 위치를 확인할 수 있습니다.
 2. 에이전트 대화에서 “`POST /orders`는 추가하고, `GET /v2/orders/{id}`는 기존 `GET /orders/{id}`를 업데이트해 줘”처럼 각 API의 처리 방향을 지정합니다. 에이전트가 등록 요청을 APIDoc에 보냅니다.
 3. APIDoc의 미리보기에서 등록 대기 목록과 업데이트 대상을 확인한 뒤 **선택 항목 등록**을 누릅니다. 요청 내용을 바꾸려면 **요청 거절**을 누르고 에이전트에 새 미리보기를 요청합니다.
 
 새로 등록한 API의 필수 Path·Query·JSON 본문 필드는 타입에 맞는 샘플값으로 채워집니다. 실행할 때는 입력 세트에서 실제 요청에 사용할 값으로 바꿀 수 있습니다.
 
-대상 API에 미저장 편집이 있으면 저장하거나 취소한 뒤 승인합니다. 미리보기 이후 파일이 바뀌면 최신 파일을 기준으로 미리보기를 다시 생성합니다. MCP를 통한 API 테스트는 후속 기능입니다.
+대상 API에 미저장 편집이 있으면 저장하거나 취소한 뒤 승인합니다. 미리보기 이후 파일이 바뀌면 최신 파일을 기준으로 미리보기를 다시 생성합니다. **MCP → 테스트 요청**에서 사용할 개발 환경과 허용 주소를 지정하면 에이전트가 저장된 API를 테스트할 수 있습니다.
 
-작업 공간을 전환하거나 앱을 닫으면 연결이 해제됩니다. 연결을 다시 켤 때는 주소와 토큰이 새로 발급되므로 클라이언트 설정도 갱신합니다. 연결 상태와 검증 범위는 [MCP 진행 현황](../doc/progress/12-mcp.md)을 참고하세요.
+MCP 주소와 토큰은 PC별로 보관되고 앱을 다시 열어도 재사용됩니다. 작업 공간을 전환하면 에이전트가 접근할 수 있는 범위가 새 작업 공간으로 바뀝니다. 다른 PC에서는 해당 PC의 APIDoc에서 설정을 복사해 사용합니다.
+
+저장된 MCP 포트가 사용 중이면 설정 창에 충돌이 표시됩니다. 해당 포트를 비운 후 **연결 켜기**를 누르면 기존 주소와 토큰으로 다시 연결됩니다. 연결 상태와 검증 범위는 [MCP 진행 현황](../doc/progress/12-mcp.md)을 참고하세요.
 
 ### 저장 실패와 복구
 

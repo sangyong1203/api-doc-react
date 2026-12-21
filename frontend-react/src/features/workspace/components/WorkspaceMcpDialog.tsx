@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Copy } from 'lucide-react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
@@ -84,6 +85,28 @@ export function WorkspaceMcpDialog({ handle, onDecision, testPanel }: McpDialogP
     }
   }
 
+  function renderConfig(value: string, label: string) {
+    const example = connection ? value.replace(connection.token, '<인증 토큰>') : value
+    return (
+      <div className="workspace-mcp-copy-block min-w-0 overflow-hidden rounded-lg border bg-muted/40">
+        <div className="workspace-mcp-copy-toolbar flex justify-end border-b px-3 py-2">
+          <Button className="workspace-mcp-copy" variant="ghost" size="sm" disabled={busy}
+            aria-label={`${label} 복사`} onClick={() => void copy(value, label)}>
+            <Copy aria-hidden="true" />
+            복사
+          </Button>
+        </div>
+        {manualCopy?.label === label ? (
+          <textarea className="workspace-mcp-manual-copy-text block w-full resize-none overflow-auto bg-transparent px-4 py-3 font-mono text-xs leading-6"
+            aria-label={`${label} 수동 복사`} readOnly wrap="off" rows={Math.min(9, value.trimEnd().split('\n').length)} value={manualCopy.value}
+            onFocus={event => event.currentTarget.select()} onClick={event => event.currentTarget.select()} />
+        ) : (
+          <pre className="workspace-mcp-config-code max-h-56 overflow-auto px-4 py-3 text-xs leading-6"><code>{example.trimEnd()}</code></pre>
+        )}
+      </div>
+    )
+  }
+
   return (
     <Dialog open={open} onOpenChange={next => {
       if (busy) { return }
@@ -95,7 +118,7 @@ export function WorkspaceMcpDialog({ handle, onDecision, testPanel }: McpDialogP
       <DialogPrimitive.Trigger asChild>
         <Button className="workspace-mcp-trigger" variant="outline" size="sm">MCP</Button>
       </DialogPrimitive.Trigger>
-      <DialogContent className="workspace-mcp-dialog">
+      <DialogContent className={showPreview ? "workspace-mcp-dialog" : "workspace-mcp-dialog max-w-2xl gap-5"}>
         <DialogTitle>{showPreview && preview ? '등록 미리보기' : 'MCP 설정'}</DialogTitle>
         {showPreview && preview ? (
           <>
@@ -107,40 +130,49 @@ export function WorkspaceMcpDialog({ handle, onDecision, testPanel }: McpDialogP
             {error && <p className="workspace-mcp-error text-sm text-destructive" role="alert">{error}</p>}
           </>
         ) : <>
-          <DialogDescription>같은 PC의 AI에서 작업 공간과 컬렉션을 만들거나 저장된 API를 조회할 수 있습니다.</DialogDescription>
+          <DialogDescription>MCP를 연결하면 AI가 프로젝트 소스 코드를 분석해 API 명세를 작성하고, 검토 후 APIDoc에 등록할 수 있습니다.</DialogDescription>
           {connection && (
-            <div className="workspace-mcp-config grid gap-3">
-              <code className="workspace-mcp-url break-all rounded-md bg-muted p-2 text-sm">{connection.url}</code>
-              <Tabs defaultValue="codex" onValueChange={() => { setManualCopy(null); setMessage(''); setError('') }}>
+            <div className="workspace-mcp-config grid min-w-0 gap-4">
+              <p className="workspace-mcp-port text-sm text-muted-foreground">사용 중인 포트 <code>{new URL(connection.url).port}</code></p>
+              <Tabs className="min-w-0 gap-4" defaultValue="codex" onValueChange={() => { setManualCopy(null); setMessage(''); setError('') }}>
                 <TabsList aria-label="MCP 클라이언트">
                   <TabsTrigger value="codex">Codex 설정</TabsTrigger>
                   <TabsTrigger value="antigravity">Antigravity 설정</TabsTrigger>
                 </TabsList>
-                <TabsContent value="codex" className="workspace-mcp-client-guide space-y-3">
-                  <p><strong>STEP 1.</strong> 설정을 복사해 개인 <code>~/.codex/config.toml</code>에 붙여넣으세요. 기존 <code>apidoc</code> 설정이 있으면 해당 블록을 교체하세요.</p>
-                  <Button className="workspace-mcp-copy" variant="outline" size="sm" disabled={busy} onClick={() => void copy(
+                <TabsContent value="codex" className="workspace-mcp-client-guide min-w-0 space-y-5">
+                  <div className="workspace-mcp-step space-y-1">
+                    <h3 className="text-sm font-semibold">STEP 1.</h3>
+                    <p className="text-sm leading-relaxed text-muted-foreground">아래 설정 코드를 복사해서 개인 <code className="whitespace-nowrap rounded bg-muted px-1.5 py-0.5 text-foreground">~/.codex/config.toml</code>에 붙여넣으세요. 기존 설정이 있으면 해당 코드를 교체하세요.</p>
+                  </div>
+                  {renderConfig(
                     `[mcp_servers.apidoc]\nurl = "${connection.url}"\nhttp_headers = { Authorization = "Bearer ${connection.token}" }\n`, 'Codex 설정',
-                  )}>Codex 설정 복사</Button>
-                  <p><strong>STEP 2.</strong> VS Code에서 macOS는 <kbd>⌘⇧P</kbd>, Windows는 <kbd>Ctrl+Shift+P</kbd>를 누르고 <code>Developer: Reload Window</code>를 실행하세요.</p>
+                  )}
+                  <div className="workspace-mcp-step space-y-1">
+                    <h3 className="text-sm font-semibold">STEP 2.</h3>
+                    <p className="text-sm leading-relaxed text-muted-foreground">
+                      VS Code 명령 팔레트를 여세요.
+                      {' '}<span className="whitespace-nowrap">macOS는 <kbd className="text-foreground">⌘⇧P</kbd></span>,
+                      {' '}<span className="whitespace-nowrap">Windows는 <kbd className="text-foreground">Ctrl+Shift+P</kbd></span>를 누르세요.
+                    </p>
+                    <p className="text-sm leading-relaxed text-muted-foreground">
+                      <code className="whitespace-nowrap text-foreground">Developer: Reload Window</code>를 실행하세요.
+                    </p>
+                  </div>
                 </TabsContent>
-                <TabsContent value="antigravity" className="workspace-mcp-client-guide space-y-3">
-                  <p><strong>STEP 1.</strong> 설정을 복사하고 <strong>MCP Servers → Manage MCP Servers → View raw config</strong>를 여세요.</p>
-                  <Button className="workspace-mcp-copy" variant="outline" size="sm" disabled={busy} onClick={() => void copy(JSON.stringify({
+                <TabsContent value="antigravity" className="workspace-mcp-client-guide min-w-0 space-y-5">
+                  <div className="workspace-mcp-step space-y-1">
+                    <h3 className="text-sm font-semibold">STEP 1.</h3>
+                    <p className="text-sm leading-relaxed text-muted-foreground">코드 오른쪽의 <strong>복사</strong> 버튼을 눌러 APIDoc의 MCP 주소와 인증 토큰이 포함된 설정 코드를 복사하세요. <strong>MCP Servers → Manage MCP Servers → View raw config</strong>를 여세요.</p>
+                  </div>
+                  {renderConfig(JSON.stringify({
                     mcpServers: { apidoc: { serverUrl: connection.url, headers: { Authorization: `Bearer ${connection.token}` } } },
-                  }, null, 2), 'Antigravity 설정')}>Antigravity 설정 복사</Button>
-                  <p><strong>STEP 2.</strong> 개인 <code>mcp_config.json</code>을 편집하세요. 이미 <code>mcpServers</code>가 있으면 그 안의 <code>apidoc</code> 항목을 추가하거나 교체하세요.</p>
+                  }, null, 2), 'Antigravity 설정')}
+                  <div className="workspace-mcp-step space-y-1">
+                    <h3 className="text-sm font-semibold">STEP 2.</h3>
+                    <p className="text-sm leading-relaxed text-muted-foreground">개인 <code>mcp_config.json</code>을 편집하세요. 이미 <code>mcpServers</code>가 있으면 그 안의 <code>apidoc</code> 항목을 추가하거나 교체하세요.</p>
+                  </div>
                 </TabsContent>
               </Tabs>
-              {manualCopy && (
-                <div className="workspace-mcp-manual-copy grid gap-1">
-                  <label htmlFor="mcp-manual-copy" className="text-sm">
-                    {manualCopy.label} · 아래 칸을 클릭하고 ⌘C 또는 Ctrl+C로 복사하세요.
-                  </label>
-                  <textarea id="mcp-manual-copy" className="workspace-mcp-manual-copy-text w-full rounded-md border bg-muted p-2 font-mono text-sm"
-                    readOnly rows={manualCopy.value.includes('\n') ? 4 : 2} value={manualCopy.value}
-                    onFocus={event => event.currentTarget.select()} onClick={event => event.currentTarget.select()} />
-                </div>
-              )}
             </div>
           )}
           {connection && handle && <WorkspaceMcpTestPanel {...testPanel} />}
