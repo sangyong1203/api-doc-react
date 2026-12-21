@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { DesktopRequest, DesktopResult, WorkspaceSnapshot } from '../src/types/desktopData.js'
+import type { DesktopRequest, DesktopResult, WorkspaceSelection, WorkspaceSnapshot } from '../src/types/desktopData.js'
 import type { DesktopBridge } from '../src/types/desktop.js'
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -23,7 +23,7 @@ function snapshot(value: unknown): value is WorkspaceSnapshot {
   }
   return document(value.workspace, 'workspace') && value.apis.every(doc => document(doc, 'api')) && value.environments.every(doc => document(doc, 'environment'))
 }
-function selection(value: unknown): boolean {
+function selection(value: unknown): value is WorkspaceSelection {
   if (!plain(value)) { return false }
   if (value.status === 'cancelled') { return keys(value, ['status']) }
   if (value.status !== 'opened' || !keys(value, ['status', 'connection', 'snapshot']) || !plain(value.connection)) { return false }
@@ -103,6 +103,20 @@ function mcpApproval(value: unknown): boolean {
 }
 
 const workspaceBridge: DesktopBridge['workspace'] = {
+  onMcpWorkspaceCreated(listener) {
+    const receive = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      if (selection(value) && value.status === 'opened') { listener(value) }
+    }
+    ipcRenderer.on('workspace:mcp-created', receive)
+    return () => { ipcRenderer.removeListener('workspace:mcp-created', receive) }
+  },
+  onMcpCollectionCreated(listener) {
+    const receive = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      if (uuid(value)) { listener(value as string) }
+    }
+    ipcRenderer.on('workspace:mcp-collection-created', receive)
+    return () => { ipcRenderer.removeListener('workspace:mcp-collection-created', receive) }
+  },
   mcpTest: request => workspaceCall('workspace:mcp-test', request, value => plain(value)
     && (value.policy === null || (plain(value.policy) && uuid(value.policy.environmentId) && typeof value.policy.origin === 'string'))
     && (value.job === null || (plain(value.job) && uuid(value.job.approvalId) && uuid(value.job.apiId) && uuid(value.job.environmentId)

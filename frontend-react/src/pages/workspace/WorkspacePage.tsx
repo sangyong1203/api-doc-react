@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { decodeFolderWorkspace } from '@/features/workspace/storageModel'
 import type { CreateWorkspaceResult, Workspace } from '@/features/workspace/types'
 import { useAppCloseLifecycle, useAppCloseProtection } from '@/hooks/useAppCloseProtection'
@@ -18,12 +18,26 @@ export function WorkspacePage() {
   const native = Boolean(window.apidocDesktop?.workspace)
   useAppCloseProtection(false, busy)
 
+  useEffect(() => window.apidocDesktop?.workspace.onMcpWorkspaceCreated(({ connection, snapshot }) => {
+    try {
+      const loaded = decodeFolderWorkspace(connection, snapshot)
+      setWorkspaces(current => [...current.filter(item => item.id !== loaded.workspace.id), { ...loaded.workspace, loaded }])
+      setSelectedId(loaded.workspace.id)
+    } catch {
+      void window.apidocDesktop?.workspace.release({ requestId: crypto.randomUUID(), payload: { handle: connection.handle } })
+      setFolderError('MCP로 만든 작업 공간의 화면 데이터를 구성할 수 없습니다.')
+    }
+  }), [])
+
+  const selectedHandle = workspaces.find(item => item.id === selectedId)?.loaded?.connection.handle ?? null
+  useEffect(() => {
+    void window.apidocDesktop?.workspace.mcpConnection({
+      requestId: crypto.randomUUID(), payload: { handle: selectedHandle, action: 'select' },
+    })
+  }, [selectedHandle])
+
   function selectWorkspace(id: string) {
     if (id === selectedId) { return }
-    const handle = workspaces.find(item => item.id === selectedId)?.loaded?.connection.handle
-    if (handle) {
-      void window.apidocDesktop?.workspace.mcpConnection({ requestId: crypto.randomUUID(), payload: { handle, action: 'stop' } })
-    }
     setSelectedId(id)
   }
 

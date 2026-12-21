@@ -5,9 +5,13 @@ import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { executeHttp } from '../../dist-electron/electron/request-runner/http-execution.cjs'
 import { readFileSync } from 'node:fs'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { test } from 'node:test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { WorkspaceMcpIdentity } from '../../dist-electron/electron/workspace/workspace-mcp-identity.cjs'
 import { WorkspaceMcp } from '../../dist-electron/electron/workspace/workspace-mcp.cjs'
 
 const { valid: [{ files }] } = JSON.parse(readFileSync(new URL('../../../doc/storage-v1.samples.json', import.meta.url), 'utf8'))
@@ -55,6 +59,88 @@ test('MCP lists saved metadata and revokes a workspace connection', async t => {
   assert.equal((await fetch(next.url, { headers: authorization })).status, 401)
   mcp.stop('second')
   await assert.rejects(fetch(next.url, { headers: { Authorization: `Bearer ${next.token}` } }))
+})
+
+test('MCP reuses the saved port and token across server instances', async t => {
+  const folder = await mkdtemp(path.join(tmpdir(), 'apidoc-mcp-identity-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const file = path.join(folder, 'identity.bin')
+  // Substitutes a reversible test cipher for the native keychain.
+  const cipher = {
+    isAsyncEncryptionAvailable: async () => true,
+    encryptStringAsync: async value => Buffer.from(Buffer.from(value).toString('base64')),
+    decryptStringAsync: async value => ({ result: Buffer.from(value.toString(), 'base64').toString() }),
+  }
+  const identities = new WorkspaceMcpIdentity(file, cipher)
+  assert.equal(await identities.read(), undefined)
+  const first = new WorkspaceMcp()
+  const second = new WorkspaceMcp()
+  t.after(() => { first.stop(); second.stop() })
+  const connection = await first.start(null)
+  await identities.save({ port: Number(new URL(connection.url).port), token: connection.token })
+  assert.equal((await readFile(file, 'utf8')).includes(connection.token), false)
+  const identity = await new WorkspaceMcpIdentity(file, cipher).read()
+  await assert.rejects(second.start(null, undefined, undefined, undefined, undefined, identity), { code: 'EADDRINUSE' })
+  first.stop()
+  assert.deepEqual(await second.start(null, undefined, undefined, undefined, undefined, identity), connection)
+
+  second.selectWorkspace('selected', async () => snapshot)
+  assert.deepEqual(second.status('selected'), connection)
+  const client = new Client({ name: 'reconnect-test', version: '1.0.0' })
+  t.after(() => client.close())
+  await client.connect(new StreamableHTTPClientTransport(new URL(connection.url), {
+    requestInit: { headers: { Authorization: `Bearer ${connection.token}` } },
+  }))
+  assert.equal((await client.callTool({ name: 'list_apis' })).structuredContent.ok, true)
+  second.releaseWorkspace('selected')
+  assert.deepEqual(second.status(null), connection)
+  assert.equal((await client.callTool({ name: 'list_apis' })).structuredContent.error.code, 'WORKSPACE_NOT_OPEN')
+})
+
+test('MCP creates its first workspace and collection on the same connection', async t => {
+  const mcp = new WorkspaceMcp()
+  t.after(() => mcp.stop())
+  let current = snapshot
+  let approvals = 0
+  let notifications = 0
+  const connection = await mcp.start(null, undefined, undefined, undefined, {
+    async createWorkspace(name, isCurrent) {
+      assert.equal(isCurrent(), true)
+      if (++approvals === 1) { return null }
+      mcp.attach('created', async () => current, async (_operationId, revision, changes) => {
+        assert.equal(revision, current.revision)
+        assert.equal(changes.length, 1)
+        assert.equal(changes[0].kind, 'workspace')
+        current = { ...current, workspace: { ...current.workspace, json: changes[0].json } }
+      }, async () => { throw new Error('Unexpected HTTP execution') })
+      return { id: current.workspace.id, name }
+    },
+    collectionCreated(handle) {
+      assert.equal(handle, 'created')
+      notifications++
+    },
+  })
+  const client = new Client({ name: 'setup-test', version: '1.0.0' })
+  t.after(() => client.close())
+  await client.connect(new StreamableHTTPClientTransport(new URL(connection.url), {
+    requestInit: { headers: { Authorization: `Bearer ${connection.token}` } },
+  }))
+  const call = async (name, args = {}) => (await client.callTool({ name, arguments: args })).structuredContent
+  assert.ok((await client.listTools()).tools.some(tool => tool.name === 'create_workspace'))
+  assert.equal((await call('list_apis')).error.code, 'WORKSPACE_NOT_OPEN')
+  assert.equal((await call('create_collection', { name: 'EMS' })).error.code, 'WORKSPACE_NOT_OPEN')
+  assert.equal((await call('create_workspace', { name: 'EMS', path: '/tmp' })).error.code, 'INVALID_INPUT')
+  assert.equal((await call('create_workspace', { name: 'EMS' })).data.status, 'cancelled')
+  assert.equal((await call('create_workspace', { name: 'EMS' })).data.status, 'created')
+  assert.equal(mcp.status('created'), connection)
+  assert.equal((await call('create_workspace', { name: 'Again' })).error.code, 'WORKSPACE_ALREADY_EXISTS')
+  const created = (await call('create_collection', { name: 'EMS' })).data
+  const existing = (await call('create_collection', { name: ' ems ' })).data
+  assert.deepEqual(existing, { ...created, status: 'existing' })
+  assert.equal(notifications, 1)
+  assert.deepEqual((await call('list_apis', { collectionId: created.id })).data.collections, [
+    { id: created.id, name: 'EMS', apis: [] },
+  ])
 })
 
 test('MCP preview classifies candidates and only exposes the active workspace preview', async t => {

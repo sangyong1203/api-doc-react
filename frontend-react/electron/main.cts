@@ -11,6 +11,7 @@ import { openPersonalDatabase } from './personal-data/personal-database.cjs'
 import type { PersonalDatabase } from './personal-data/personal-database.cjs'
 import { WorkspaceService, workspaceResult } from './workspace/workspace-service.cjs'
 import { WorkspaceMcp } from './workspace/workspace-mcp.cjs'
+import { WorkspaceMcpIdentity } from './workspace/workspace-mcp-identity.cjs'
 import { WorkspaceWriter } from './workspace/workspace-writer.cjs'
 import { WorkspaceGitAuth } from './workspace/workspace-git-auth.cjs'
 import { WORKSPACE_UUID, WorkspaceError } from './workspace/workspace-format.cjs'
@@ -33,14 +34,18 @@ let closeInProgress = false
 let personalDatabase: Promise<PersonalDatabase> | undefined
 let workspaceService: Promise<WorkspaceService> | undefined
 const workspaceMcp = new WorkspaceMcp()
+let mcpAutostart = true
+let mcpStarting: Promise<void> | undefined
+let mcpStartError: unknown
+
 
 function getWorkspaceService(): Promise<WorkspaceService> {
   if (!workspaceService) {
     personalDatabase = openPersonalDatabase({ userData: app.getPath('userData'), appVersion: app.getVersion() })
-    workspaceService = Promise.all([personalDatabase, WorkspaceWriter.open(app.getPath('userData'))]).then(([database, writer]) => new WorkspaceService(database, async () => {
+    workspaceService = Promise.all([personalDatabase, WorkspaceWriter.open(app.getPath('userData'))]).then(([database, writer]) => new WorkspaceService(database, async (_owner, title = '작업 폴더 선택') => {
       const window = mainWindow
       if (!window || window.isDestroyed()) { throw new WorkspaceError('WORKSPACE_NOT_OPEN') }
-      const result = await dialog.showOpenDialog(window, { title: '작업 폴더 선택', properties: ['openDirectory', 'createDirectory'] })
+      const result = await dialog.showOpenDialog(window, { title, properties: ['openDirectory', 'createDirectory'] })
       return result.canceled ? null : result.filePaths[0] ?? null
     }, owner => !closeInProgress && Boolean(mainWindow && !mainWindow.isDestroyed()
       && mainWindow.webContents.id === owner.windowId && mainWindow.webContents.mainFrame === owner.frame), writer, async (_owner, name) => {
@@ -75,7 +80,7 @@ function registerWorkspaceIpc() {
         const service = await getWorkspaceService()
         const result = await service[operation](owner, payload)
         if (operation === 'release' && payload && typeof payload === 'object' && 'handle' in payload && typeof payload.handle === 'string') {
-          workspaceMcp.stop(payload.handle)
+          workspaceMcp.releaseWorkspace(payload.handle)
         }
         return result
       })
@@ -179,20 +184,41 @@ function registerWorkspaceIpc() {
     const owner = { windowId: event.sender.id, frame: event.senderFrame! }
     return workspaceResult(request, trusted, async payload => {
       if (!payload || typeof payload !== 'object' || Object.keys(payload).length !== 2 || !('handle' in payload)
-        || !('action' in payload) || (payload.action !== 'status' && payload.action !== 'start' && payload.action !== 'stop')) {
+        || !('action' in payload) || (payload.action !== 'status' && payload.action !== 'start' && payload.action !== 'stop' && payload.action !== 'select')) {
         throw new WorkspaceError('INVALID_REQUEST')
       }
-      const service: WorkspaceService = await getWorkspaceService()
       const { handle, action } = payload
-      service.assertWorkspaceHandle(owner, handle)
+      if (handle !== null && typeof handle !== 'string') { throw new WorkspaceError('INVALID_REQUEST') }
+      await mcpStarting
+      const access = handle === null ? null : await resolveWorkspaceMcpAccess(owner, handle)
+      if (!isTrustedIpcSender(event, mainWindow?.webContents ?? null, devUrl) || closeInProgress) {
+        throw new WorkspaceError('WORKSPACE_NOT_OPEN')
+      }
       if (action === 'stop') {
-        workspaceMcp.stop(handle)
+        mcpAutostart = false
+        mcpStartError = undefined
+        workspaceMcp.stop()
         return null
       }
-      if (action === 'status') { return workspaceMcp.status(handle) }
-      return workspaceMcp.start(handle, () => service.snapshot(owner, { handle }),
-        (operationId, revision, changes) => service.commitMcpImport(owner, handle, operationId, revision, changes),
-        (http, revision, signal) => service.executeHttp(owner, { ...http, handle }, { revision, signal }))
+      if (action === 'status') {
+        if (mcpStartError) { throw mcpStartError }
+        return workspaceMcp.status(handle)
+      }
+      if (action === 'select') {
+        if (access) { workspaceMcp.selectWorkspace(...access) }
+        else { workspaceMcp.selectWorkspace(null) }
+        return workspaceMcp.status(handle)
+      }
+      const window = mainWindow
+      if (!window) { throw new WorkspaceError('WORKSPACE_NOT_OPEN') }
+      mcpAutostart = true
+      mcpStarting = Promise.resolve(mcpStarting).then(async () => {
+        mcpStartError = undefined
+        await startWorkspaceMcp(window, handle)
+      }).catch(error => { mcpStartError = error })
+      await mcpStarting
+      if (mcpStartError) { throw mcpStartError }
+      return workspaceMcp.status(handle)
     })
   })
   ipcMain.handle('http:execute', (event, request: unknown) => {
@@ -356,6 +382,72 @@ async function requestClose() {
   } finally { closeInProgress = false }
 }
 
+function workspaceMcpAccess(owner: { windowId: number; frame: Electron.WebFrameMain }, service: WorkspaceService, handle: string): Parameters<WorkspaceMcp['attach']> {
+  return [handle, () => service.snapshot(owner, { handle }),
+    (operationId, revision, changes) => service.commitMcpImport(owner, handle, operationId, revision, changes),
+    (http, revision, signal) => service.executeHttp(owner, { ...http, handle }, { revision, signal })]
+}
+
+async function resolveWorkspaceMcpAccess(owner: Parameters<typeof workspaceMcpAccess>[0], handle: string) {
+  const service: WorkspaceService = await getWorkspaceService()
+  service.assertWorkspaceHandle(owner, handle)
+  return workspaceMcpAccess(owner, service, handle)
+}
+
+async function startWorkspaceMcp(window: BrowserWindow, handle: string | null): Promise<void> {
+  if (workspaceMcp.status(handle)) { return }
+  const contents = window.webContents
+  const frame = contents.mainFrame
+  const owner = { windowId: contents.id, frame }
+  const isCurrent = () => !closeInProgress && mainWindow === window && !contents.isDestroyed()
+    && contents.mainFrame === frame && isAppUrl(frame.url)
+  const assertCurrent = () => {
+    if (!isCurrent()) { throw new WorkspaceError('WORKSPACE_NOT_OPEN') }
+  }
+  const notify = (channel: 'workspace:mcp-created' | 'workspace:mcp-collection-created', data: unknown) => {
+    if (isCurrent()) { contents.send(channel, data) }
+  }
+  if (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text') {
+    throw new WorkspaceError('FILE_WRITE_FAILED', 'MCP 설정을 보호할 OS 보안 저장소를 사용할 수 없습니다.')
+  }
+  const identityStore = new WorkspaceMcpIdentity(path.join(app.getPath('userData'), 'mcp-identity.bin'), safeStorage)
+  const identity = await identityStore.read()
+  const [, readSnapshot, saveImport, runHttp] = handle === null ? [] : await resolveWorkspaceMcpAccess(owner, handle)
+  assertCurrent()
+  try {
+    const connection = await workspaceMcp.start(handle, readSnapshot, saveImport, runHttp, {
+      async createWorkspace(name, canCreate) {
+        const assertSetup = () => {
+          assertCurrent()
+          if (!canCreate()) { throw new WorkspaceError('WORKSPACE_NOT_OPEN') }
+        }
+        const service = await getWorkspaceService()
+        assertSetup()
+        const selected = await service.create(owner, { name }, assertSetup)
+        if (selected.status === 'cancelled') { return null }
+        if (!canCreate()) {
+          await service.release(owner, { handle: selected.connection.handle })
+          throw new WorkspaceError('WORKSPACE_NOT_OPEN')
+        }
+        workspaceMcp.attach(...workspaceMcpAccess(owner, service, selected.connection.handle))
+        notify('workspace:mcp-created', selected)
+        return { id: selected.connection.workspaceId, name: selected.connection.name }
+      },
+      collectionCreated: handle => notify('workspace:mcp-collection-created', handle),
+    }, identity)
+    if (!identity) {
+      try { await identityStore.save({ port: Number(new URL(connection.url).port), token: connection.token }) }
+      catch (error) { workspaceMcp.stop(); throw error }
+    }
+    mcpStartError = undefined
+  } catch (error) {
+    if (identity && error instanceof Error && 'code' in error && error.code === 'EADDRINUSE') {
+      throw new WorkspaceError('BUSY', `저장된 MCP 포트 ${identity.port}가 사용 중입니다. 해당 포트를 비운 후 연결을 다시 켜 주세요.`)
+    }
+    throw error
+  }
+}
+
 function createWindow() {
   const window = new BrowserWindow({
     title: 'APIDOC', width: 1500, height: 960, minWidth: 900, minHeight: 640, show: false, backgroundColor: '#171d1c',
@@ -376,6 +468,11 @@ function createWindow() {
   window.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => { if (isMainFrame && !isInPlace) { releaseHandles() } })
   window.webContents.on('render-process-gone', releaseHandles)
   window.on('closed', () => { releaseHandles(); mainWindow = null })
+  window.webContents.on('did-finish-load', () => {
+    if (mcpAutostart) {
+      mcpStarting = startWorkspaceMcp(window, null).catch(error => { mcpStartError = error })
+    }
+  })
   window.once('ready-to-show', () => window.show())
   const load = devUrl ? window.loadURL(devUrl) : window.loadURL(`${APP_ORIGIN}/`)
   void load.catch((error: unknown) => {

@@ -50,7 +50,7 @@ export class WorkspaceService {
   private readonly savingResponses = new Set<number>()
   private readonly binaryResponses = new Map<string, { handle: string; bytes: Buffer; filename: string }>()
   private readonly results = new Map<string, CommittedWorkspace>()
-  constructor(private readonly database: PersonalDatabase, private readonly selectFolder: (owner: WorkspaceOwner) => Promise<string | null>, private readonly isCurrent: (owner: WorkspaceOwner) => boolean,
+  constructor(private readonly database: PersonalDatabase, private readonly selectFolder: (owner: WorkspaceOwner, title?: string) => Promise<string | null>, private readonly isCurrent: (owner: WorkspaceOwner) => boolean,
     private readonly writer?: WorkspaceWriter, private readonly chooseRecovery?: (owner: WorkspaceOwner, name: string) => Promise<RecoveryChoice>,
     private readonly gitAuth?: WorkspaceGitAuth) {}
   releaseOwner(windowId: number): void {
@@ -136,18 +136,19 @@ export class WorkspaceService {
       return true
     } finally { this.writes.delete(task) }
   }
-  create(owner: WorkspaceOwner, input: unknown): Promise<WorkspaceSelection> {
-    return this.selectingFolder(owner, () => this.createSelected(owner, input))
+  create(owner: WorkspaceOwner, input: unknown, assertCurrent?: () => void): Promise<WorkspaceSelection> {
+    return this.selectingFolder(owner, () => this.createSelected(owner, input, assertCurrent))
   }
-  private async createSelected(owner: WorkspaceOwner, input: unknown): Promise<WorkspaceSelection> {
+  private async createSelected(owner: WorkspaceOwner, input: unknown, assertCurrent?: () => void): Promise<WorkspaceSelection> {
     const data = object(input, ['name']); text(data.name)
     const name = data.name.trim()
     if (!name || name.length > 200) { throw new WorkspaceError('INVALID_REQUEST') }
-    const selected = await this.selectFolder(owner)
+    const selected = await this.selectFolder(owner, assertCurrent ? `MCP 작업 공간 ‘${name}’ 저장 폴더 선택` : undefined)
     this.assertOwner(owner)
     if (selected === null) { return { status: 'cancelled' } }
     const root = await selectWorkspaceRoot(selected)
     this.assertOwner(owner)
+    assertCurrent?.()
     return this.connect(owner, root, await createWorkspaceFiles(root, name))
   }
   assertWorkspaceHandle(owner: WorkspaceOwner, handle: unknown): asserts handle is string {

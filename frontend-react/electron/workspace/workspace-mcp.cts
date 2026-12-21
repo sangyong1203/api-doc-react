@@ -13,10 +13,22 @@ import { importInputSchema, parseImportInput, prepareImport, type ImportPlan } f
 import { McpTestError, parseTestInput, testInputSchema, WorkspaceMcpTests, type RunHttp } from './workspace-mcp-test.cjs'
 import { stableJson } from './workspace-write-files.cjs'
 
+export type McpIdentity = { port: number; token: string }
 type SaveImport = (operationId: string, revision: WorkspaceSnapshot['revision'], changes: PutDocument[]) => Promise<void>
+const nameInputSchema = {
+  type: 'object' as const, properties: { name: { type: 'string', minLength: 1, maxLength: 200 } },
+  required: ['name'], additionalProperties: false,
+}
 type ImportProposal = ImportPlan & { fingerprint: string; operationId: string }
+type ReadSnapshot = () => Promise<WorkspaceSnapshot>
+type Setup = {
+  createWorkspace: (name: string, isCurrent: () => boolean) => Promise<{ id: string; name: string } | null>
+  collectionCreated: (handle: string) => void
+}
 type ActiveConnection = {
-  handle: string
+  handle: string | null
+  readSnapshot?: ReadSnapshot
+  creatingWorkspace?: boolean
   server: ReturnType<typeof createServer>
   connection: McpConnection
   preview?: McpPreview
@@ -72,7 +84,7 @@ function listApis(snapshot: WorkspaceSnapshot, collectionId?: string) {
 export class WorkspaceMcp {
   private active?: ActiveConnection
 
-  status(handle: string): McpConnection | null {
+  status(handle: string | null): McpConnection | null {
     return this.active?.handle === handle && this.active.connection.url ? this.active.connection : null
   }
 
@@ -120,9 +132,29 @@ export class WorkspaceMcp {
     throw new WorkspaceError('WORKSPACE_NOT_OPEN', '작업 공간의 MCP 연결을 먼저 켜 주세요.')
   }
 
-  stop(handle?: string): void {
+  /** 연결 주소는 유지하면서 이전 작업 공간의 미리보기와 테스트 권한을 해제합니다. */
+  selectWorkspace(handle: string | null, readSnapshot?: ReadSnapshot, saveImport?: SaveImport, runHttp?: RunHttp): void {
     const active = this.active
-    if (!active || (handle && active.handle !== handle)) { return }
+    if (!active || active.handle === handle) { return }
+    active.tests.stop()
+    this.active = {
+      server: active.server, connection: active.connection, handle, readSnapshot, saveImport,
+      proposals: new Map(), tests: new WorkspaceMcpTests(runHttp),
+    }
+  }
+
+  attach(handle: string, readSnapshot: ReadSnapshot, saveImport: SaveImport, runHttp: RunHttp): void {
+    if (this.active?.handle !== null) { throw new WorkspaceError('WORKSPACE_NOT_OPEN') }
+    this.selectWorkspace(handle, readSnapshot, saveImport, runHttp)
+  }
+
+  releaseWorkspace(handle: string): void {
+    if (this.active?.handle === handle) { this.selectWorkspace(null) }
+  }
+
+  stop(handle?: string | null): void {
+    const active = this.active
+    if (!active || (handle !== undefined && active.handle !== handle)) { return }
     this.active = undefined
     active.tests.stop()
     const close = () => {
@@ -133,12 +165,12 @@ export class WorkspaceMcp {
   }
 
   /** readSnapshot은 연결된 창과 핸들을 매 호출마다 검증하여 저장 파일을 다시 읽습니다. */
-  async start(handle: string, readSnapshot: () => Promise<WorkspaceSnapshot>, saveImport?: SaveImport, runHttp?: RunHttp): Promise<McpConnection> {
+  async start(handle: string | null, initialSnapshot?: ReadSnapshot, saveImport?: SaveImport, runHttp?: RunHttp, setup?: Setup, identity?: McpIdentity): Promise<McpConnection> {
     const existing = this.status(handle)
     if (existing) { return existing }
     if (this.active?.handle === handle) { throw new WorkspaceError('BUSY') }
     this.stop()
-    const token = randomBytes(32).toString('hex')
+    const token = identity?.token ?? randomBytes(32).toString('hex')
     const connection = { url: '', token }
     const expected = Buffer.from(`Bearer ${token}`)
     let previewRequest = 0
@@ -159,10 +191,22 @@ export class WorkspaceMcp {
         return
       }
 
+      const scope = this.active
+      const readSnapshot = async () => {
+        if (this.active !== scope || !scope?.readSnapshot) {
+          throw new WorkspaceError('WORKSPACE_NOT_OPEN', 'No workspace is connected. Use create_workspace to set one up.')
+        }
+        const snapshot = await scope.readSnapshot()
+        if (this.active !== scope) { throw new WorkspaceError('WORKSPACE_NOT_OPEN', 'The connected workspace changed.') }
+        return snapshot
+      }
       const mcp = new Server({ name: 'apidoc', version: '1.0.0' }, { capabilities: { tools: {} } })
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
       mcp.setRequestHandler(ListToolsRequestSchema, () => ({
-        tools: [{
+        tools: [...(setup ? [
+          { name: 'create_workspace', description: 'Create a workspace when none is connected. APIDoc asks the user to select its folder. Call only at the user’s request.', inputSchema: nameInputSchema },
+          { name: 'create_collection', description: 'Create a collection in the connected workspace, or return the existing collection with the same name. Call only at the user’s request.', inputSchema: nameInputSchema },
+        ] : []), {
           name: 'list_apis',
           description: 'List saved APIDoc APIs, payload presets and environments in the connected workspace.',
           inputSchema: { type: 'object', properties: { collectionId: { type: 'string', pattern: collectionIdPattern } }, additionalProperties: false },
@@ -219,6 +263,50 @@ export class WorkspaceMcp {
         }],
       }))
       mcp.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+        if (setup && (params.name === 'create_workspace' || params.name === 'create_collection')) {
+          const { name, ...extra } = params.arguments ?? {}
+          if (Object.keys(extra).length || typeof name !== 'string' || !name.trim() || name.length > 200) {
+            return failure('INVALID_INPUT', 'A name of up to 200 characters is required.')
+          }
+          const active = this.active
+          if (active?.connection !== connection) { return failure('WORKSPACE_NOT_OPEN', 'Connection ended.') }
+          try {
+            if (params.name === 'create_workspace') {
+              if (active.handle !== null) { return failure('WORKSPACE_ALREADY_EXISTS', 'A workspace is already connected.') }
+              if (active.creatingWorkspace) { return failure('BUSY', 'A workspace folder is already being selected.') }
+              active.creatingWorkspace = true
+              try {
+                const workspace = await setup.createWorkspace(name.trim(), () => this.active === active && active.handle === null)
+                return result({ ok: true, data: workspace ? { status: 'created', ...workspace } : { status: 'cancelled' } })
+              } finally {
+                active.creatingWorkspace = false
+              }
+            }
+            const handle = active.handle
+            const save = active.saveImport
+            if (!handle || !save) { return failure('WORKSPACE_NOT_OPEN', 'Use create_workspace first.') }
+            const snapshot = await readSnapshot()
+            if (this.active !== active) { return failure('WORKSPACE_NOT_OPEN', 'Connection ended.') }
+            const manifest = JSON.parse(snapshot.workspace.json) as {
+              collections: { id: string; name: string; apiIds: string[]; folders: unknown[] }[]
+            }
+            const normalized = name.trim()
+            const existing = manifest.collections.find(item => item.name.trim().toLowerCase() === normalized.toLowerCase())
+            if (existing) { return result({ ok: true, data: { status: 'existing', id: existing.id, name: existing.name } }) }
+            const id = randomUUID()
+            manifest.collections.push({ id, name: normalized, apiIds: [], folders: [] })
+            await save(randomUUID(), snapshot.revision, [{
+              action: 'put', kind: 'workspace', id: snapshot.workspace.id,
+              expectedHash: snapshot.workspace.hash, json: stableJson(manifest),
+            }])
+            setup.collectionCreated(handle)
+            return result({ ok: true, data: { status: 'created', id, name: normalized } })
+          } catch (error) {
+            return error instanceof WorkspaceError ? failure(error.code, error.message)
+              : failure('WORKSPACE_UNAVAILABLE', 'APIDoc could not complete the setup.')
+          }
+        }
+
         if (params.name === 'run_api_test') {
           const parsed = parseTestInput(params.arguments)
           if (!parsed.valid) { return failure('INVALID_INPUT', parsed.errorMessage) }
@@ -294,7 +382,7 @@ export class WorkspaceMcp {
             return result({ ok: true, data: { ...preview, counts } })
           } catch (error) {
             return error instanceof WorkspaceError && error.code === 'WORKSPACE_NOT_OPEN'
-              ? failure('WORKSPACE_NOT_OPEN', 'Connection ended.')
+              ? failure('WORKSPACE_NOT_OPEN', error.message)
               : failure('WORKSPACE_UNAVAILABLE', 'Saved workspace could not be read.')
           }
         }
@@ -309,7 +397,7 @@ export class WorkspaceMcp {
           return listApis(snapshot, collectionId)
         } catch (error) {
           return error instanceof WorkspaceError && error.code === 'WORKSPACE_NOT_OPEN'
-            ? failure('WORKSPACE_NOT_OPEN', 'Connection ended.')
+            ? failure('WORKSPACE_NOT_OPEN', error.message)
             : failure('WORKSPACE_UNAVAILABLE', 'Saved workspace could not be read.')
         }
       })
@@ -336,7 +424,7 @@ export class WorkspaceMcp {
             return
           }
         }
-        if (this.active?.connection !== connection) { response.writeHead(403).end(); return }
+        if (this.active !== scope) { response.writeHead(403).end(); return }
         await mcp.connect(transport)
         await transport.handleRequest(request, response, body)
       } catch {
@@ -345,11 +433,11 @@ export class WorkspaceMcp {
       }
     })
     server.requestTimeout = 10_000
-    this.active = { handle, server, connection, saveImport, proposals: new Map(), tests: new WorkspaceMcpTests(runHttp) }
+    this.active = { handle, readSnapshot: initialSnapshot, server, connection, saveImport, proposals: new Map(), tests: new WorkspaceMcpTests(runHttp) }
     try {
       await new Promise<void>((resolve, reject) => {
         server.once('error', reject)
-        server.listen(0, '127.0.0.1', resolve)
+        server.listen(identity?.port ?? 0, '127.0.0.1', resolve)
       })
       if (this.active?.connection !== connection) { throw new WorkspaceError('WORKSPACE_NOT_OPEN') }
       connection.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`

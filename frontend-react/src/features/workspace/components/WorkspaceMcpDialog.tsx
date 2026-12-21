@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { WorkspaceMcpTestPanel, type McpTestPanelProps } from './WorkspaceMcpTestPanel'
 import { WorkspaceMcpPreview } from './WorkspaceMcpPreview'
 import type { McpConnection, McpConnectionRequest, McpImportApproval, McpPreview } from '@/types/desktopData'
 
-type McpDialogProps = { handle: string; testPanel: McpTestPanelProps; onDecision: (previewId: string, approve: boolean) => Promise<McpImportApproval> }
+type McpDialogProps = { handle: string | null; testPanel: McpTestPanelProps; onDecision: (previewId: string, approve: boolean) => Promise<McpImportApproval> }
 
 export function WorkspaceMcpDialog({ handle, onDecision, testPanel }: McpDialogProps) {
   const [open, setOpen] = useState(false)
@@ -20,11 +21,12 @@ export function WorkspaceMcpDialog({ handle, onDecision, testPanel }: McpDialogP
 
   useEffect(() => {
     const workspace = window.apidocDesktop?.workspace
-    if (!open || !connection || !workspace) { return }
+    if (!open || !connection || !workspace || !handle) { return }
+    const workspaceHandle = handle
     let cancelled = false
     let timer: ReturnType<typeof setTimeout>
     async function refresh() {
-      const result = await workspace?.mcpPreview({ requestId: crypto.randomUUID(), payload: { handle } })
+      const result = await workspace?.mcpPreview({ requestId: crypto.randomUUID(), payload: { handle: workspaceHandle } })
       if (cancelled) { return }
       if (result?.ok) { setPreview(result.data) }
       timer = setTimeout(() => void refresh(), 1000)
@@ -91,10 +93,10 @@ export function WorkspaceMcpDialog({ handle, onDecision, testPanel }: McpDialogP
       if (next) { void update('status') }
     }}>
       <DialogPrimitive.Trigger asChild>
-        <Button className="workspace-mcp-trigger" variant="outline" size="sm">MCP 연결</Button>
+        <Button className="workspace-mcp-trigger" variant="outline" size="sm">MCP</Button>
       </DialogPrimitive.Trigger>
       <DialogContent className="workspace-mcp-dialog">
-        <DialogTitle>{showPreview && preview ? '등록 미리보기' : 'MCP 연결'}</DialogTitle>
+        <DialogTitle>{showPreview && preview ? '등록 미리보기' : 'MCP 설정'}</DialogTitle>
         {showPreview && preview ? (
           <>
             <DialogDescription>소스에서 추출한 명세를 현재 작업 공간에 저장된 API와 비교합니다.</DialogDescription>
@@ -105,20 +107,30 @@ export function WorkspaceMcpDialog({ handle, onDecision, testPanel }: McpDialogP
             {error && <p className="workspace-mcp-error text-sm text-destructive" role="alert">{error}</p>}
           </>
         ) : <>
-          <DialogDescription>같은 PC의 에이전트에서 저장된 API를 조회하거나 등록 미리보기를 보낼 수 있습니다.</DialogDescription>
+          <DialogDescription>같은 PC의 AI에서 작업 공간과 컬렉션을 만들거나 저장된 API를 조회할 수 있습니다.</DialogDescription>
           {connection && (
             <div className="workspace-mcp-config grid gap-3">
               <code className="workspace-mcp-url break-all rounded-md bg-muted p-2 text-sm">{connection.url}</code>
-              <p className="workspace-mcp-instructions text-sm text-muted-foreground">Codex를 실행하는 환경에 APIDOC_MCP_TOKEN을 설정하세요. Antigravity 설정에는 연결 토큰이 포함되므로 개인 설정에 붙여 넣으세요.</p>
-              <div className="workspace-mcp-copy-actions flex flex-wrap gap-2">
-                <Button variant="outline" size="sm" disabled={busy} onClick={() => void copy(
-                  `[mcp_servers.apidoc]\nurl = "${connection.url}"\nbearer_token_env_var = "APIDOC_MCP_TOKEN"\n`, 'Codex 설정',
-                )}>Codex 설정 복사</Button>
-                <Button variant="outline" size="sm" disabled={busy} onClick={() => void copy(JSON.stringify({
-                  mcpServers: { apidoc: { serverUrl: connection.url, headers: { Authorization: `Bearer ${connection.token}` } } },
-                }, null, 2), 'Antigravity 설정')}>Antigravity 설정 복사</Button>
-                <Button variant="outline" size="sm" disabled={busy} onClick={() => void copy(connection.token, '연결 토큰')}>토큰 복사</Button>
-              </div>
+              <Tabs defaultValue="codex" onValueChange={() => { setManualCopy(null); setMessage(''); setError('') }}>
+                <TabsList aria-label="MCP 클라이언트">
+                  <TabsTrigger value="codex">Codex 설정</TabsTrigger>
+                  <TabsTrigger value="antigravity">Antigravity 설정</TabsTrigger>
+                </TabsList>
+                <TabsContent value="codex" className="workspace-mcp-client-guide space-y-3">
+                  <p><strong>STEP 1.</strong> 설정을 복사해 개인 <code>~/.codex/config.toml</code>에 붙여넣으세요. 기존 <code>apidoc</code> 설정이 있으면 해당 블록을 교체하세요.</p>
+                  <Button className="workspace-mcp-copy" variant="outline" size="sm" disabled={busy} onClick={() => void copy(
+                    `[mcp_servers.apidoc]\nurl = "${connection.url}"\nhttp_headers = { Authorization = "Bearer ${connection.token}" }\n`, 'Codex 설정',
+                  )}>Codex 설정 복사</Button>
+                  <p><strong>STEP 2.</strong> VS Code에서 macOS는 <kbd>⌘⇧P</kbd>, Windows는 <kbd>Ctrl+Shift+P</kbd>를 누르고 <code>Developer: Reload Window</code>를 실행하세요.</p>
+                </TabsContent>
+                <TabsContent value="antigravity" className="workspace-mcp-client-guide space-y-3">
+                  <p><strong>STEP 1.</strong> 설정을 복사하고 <strong>MCP Servers → Manage MCP Servers → View raw config</strong>를 여세요.</p>
+                  <Button className="workspace-mcp-copy" variant="outline" size="sm" disabled={busy} onClick={() => void copy(JSON.stringify({
+                    mcpServers: { apidoc: { serverUrl: connection.url, headers: { Authorization: `Bearer ${connection.token}` } } },
+                  }, null, 2), 'Antigravity 설정')}>Antigravity 설정 복사</Button>
+                  <p><strong>STEP 2.</strong> 개인 <code>mcp_config.json</code>을 편집하세요. 이미 <code>mcpServers</code>가 있으면 그 안의 <code>apidoc</code> 항목을 추가하거나 교체하세요.</p>
+                </TabsContent>
+              </Tabs>
               {manualCopy && (
                 <div className="workspace-mcp-manual-copy grid gap-1">
                   <label htmlFor="mcp-manual-copy" className="text-sm">
@@ -131,7 +143,7 @@ export function WorkspaceMcpDialog({ handle, onDecision, testPanel }: McpDialogP
               )}
             </div>
           )}
-          {connection && <WorkspaceMcpTestPanel {...testPanel} />}
+          {connection && handle && <WorkspaceMcpTestPanel {...testPanel} />}
           {!connection && !busy && <p className="workspace-mcp-status text-sm text-muted-foreground">연결이 꺼져 있습니다.</p>}
           <div className="workspace-mcp-actions flex justify-end gap-2">
             {connection && preview && <Button className="workspace-mcp-preview-open" variant="outline" onClick={() => setShowPreview(true)}>미리보기 열기</Button>}

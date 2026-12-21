@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useEffect, useCallback, useRef, useState } from 'react'
 import { FolderOpen } from 'lucide-react'
 import { ApiDocumentationDialog } from '@/features/documentation/components/ApiDocumentationDialog'
 import { ApiDocumentationEditor } from '@/features/documentation/components/ApiDocumentationEditor'
@@ -167,6 +167,12 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
     tabs.some(tab => isDirty(tab, loaded?.snapshot)),
     saving || applyingFiles || tabs.some((tab) => tab.execution.status === 'running'),
   )
+  useEffect(() => {
+    if (!visible || !handle) { return }
+    return window.apidocDesktop?.workspace.onMcpCollectionCreated(changedHandle => {
+      if (changedHandle === handle) { void applyExternalFiles() }
+    })
+  }, [visible, handle, applyExternalFiles])
   const editorPreferencesError = useWorkspaceEditorPreferences(handle, tabs, activeId, workspace.editorPreferencesWarning)
   const { deleteTarget, impact, deleteDisabled, requestDelete, dismissDelete, deleteEntity } = useWorkspaceDelete({
     fileWorkspace: Boolean(loaded), saving, treePending, requests, folders, tabs,
@@ -292,7 +298,7 @@ export function WorkspaceSession({ workspace, workspaces, visible, showSampleDat
           onReviewRemote: () => setRemoteChangesOpen(true),
           onReviewLocal: () => setGitLocalReviewOpen(true),
         } : undefined}
-        mcp={visible && handle ? { handle, onDecision: decideMcpImport, testPanel: { state: mcpTest.state, environments: loaded?.environments ?? [], onCommand: mcpTest.command } } : undefined}
+        mcp={visible && native ? { handle: handle ?? null, onDecision: decideMcpImport, testPanel: { state: mcpTest.state, environments: loaded?.environments ?? [], onCommand: mcpTest.command } } : undefined}
         gitAuth={visible && handle ? { handle, open: gitAuthOpen, onOpenChange: setGitAuthOpen } : undefined}
       />
       {visible && <WorkspaceToasts
