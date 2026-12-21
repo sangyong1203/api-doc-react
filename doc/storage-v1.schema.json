@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "urn:apidoc:storage:v1",
-  "title": "API Doc storage format v1",
+  "title": "Apidoc storage format v1",
   "description": "workspace.json, apis/<uuid>.json, environments/<uuid>.json. Cross-file and value validation: validate-storage.mjs.",
   "oneOf": [
     {

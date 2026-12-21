@@ -30,7 +30,7 @@ test('로컬 변경 검토는 공유 파일만 반환하고 기존 스테이징�
       await writeFile(target, JSON.stringify(file, null, 2) + '\n')
     }
     await git('init', '-b', 'main')
-    await git('config', '--local', 'user.name', 'API Doc Test')
+    await git('config', '--local', 'user.name', 'Apidoc Test')
     await git('config', '--local', 'user.email', 'apidoc@example.invalid')
     await git('add', '.')
     await git('commit', '-m', 'baseline')

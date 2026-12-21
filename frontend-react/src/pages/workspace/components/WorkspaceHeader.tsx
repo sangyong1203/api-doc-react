@@ -26,7 +26,7 @@ export function WorkspaceHeader({ workspacePicker, environmentPicker, localRevie
   return (
     <>
       <header className="workspace-header">
-        <div className="workspace-brand"><Braces aria-hidden="true" />API Doc</div>
+        <div className="workspace-brand"><Braces aria-hidden="true" />Apidoc</div>
         <Separator orientation="vertical" className="header-divider" />
         <WorkspacePicker {...workspacePicker} />
         <Badge className="workspace-storage-badge" variant="secondary">{fileActions ? '폴더 연결' : '샘플 · 메모리'}</Badge>

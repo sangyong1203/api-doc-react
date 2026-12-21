@@ -448,7 +448,7 @@ test('실제 API 파일 저장은 같은 내용에 Git diff를 남기지 않고 
     await writeFile(file, serializeWorkspaceDocument(kind, data))
   }
   const git = async (...args) => (await promisify(execFile)('git', ['-C', f.workspace,
-    '-c', 'user.name=API Doc Test', '-c', 'user.email=apidoc@example.invalid',
+    '-c', 'user.name=Apidoc Test', '-c', 'user.email=apidoc@example.invalid',
     '-c', 'commit.gpgSign=false', '-c', 'core.autocrlf=false', ...args])).stdout.trim()
   await git('init', '-b', 'main')
   await git('add', 'workspace.json', 'apis', 'environments')

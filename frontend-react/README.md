@@ -1,4 +1,4 @@
-# API Doc — React
+# Apidoc — React
 
 REST API를 등록·호출·문서화하고, API별 여러 payload 세트를 재사용하는 도구입니다. Electron Windows 앱과 브라우저 개발 화면에서 같은 React UI를 사용합니다. 현재 화면의 데이터와 요청 실행은 메모리·샘플 기반이며 실제 파일 저장·개인 DB의 화면 연동·API 실행은 후속 구현입니다.
 

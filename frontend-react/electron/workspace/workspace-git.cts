@@ -203,7 +203,7 @@ export async function commitGitSelection(root: string, snapshot: WorkspaceSnapsh
     await lock.sync()
     await lock.close()
     lock = undefined
-    await git(root, 'update-ref', '-m', 'API Doc: local commit', branch, next, head)
+    await git(root, 'update-ref', '-m', 'Apidoc: local commit', branch, next, head)
     committed = next
     await rename(lockPath, path.join(gitDir, 'index'))
     lockOwned = false
