@@ -136,9 +136,9 @@ export function BodyEditor({ request, onChange, schemaOnly = false, hideToolbar 
       : format === 'text' ? <textarea className="body-text-input min-h-32 flex-1 resize-none rounded-md border bg-transparent p-3 font-mono text-sm" aria-label="요청 텍스트 본문"
         value={request.textBody ?? ''} onChange={event => onChange({ ...request, textBody: event.target.value })} /> : <>
     {(error || (bodyError && !bodyError.endsWith(': 필수값을 입력하세요.'))) && <p className="body-editor-error text-sm text-error" role="alert">{error || bodyError}</p>}
-    <TabsContent className={`body-editor-content min-h-0 flex-1 overflow-auto ${view === 'fields' && rows.length === 0 ? 'data-[state=active]:flex data-[state=active]:flex-col [&>[data-slot=table-container]]:overflow-x-hidden' : ''}`} value={view} aria-label={schemaOnly ? '응답 필드 명세' : undefined}>
+    <TabsContent className={`body-editor-content min-h-0 flex-1 overflow-auto ${view === 'fields' && rows.length === 0 ? 'data-[state=active]:flex data-[state=active]:flex-col' : ''} ${schemaOnly && rows.length === 0 ? '[&>[data-slot=table-container]]:overflow-x-hidden' : ''}`} value={view} aria-label={schemaOnly ? '응답 필드 명세' : undefined}>
       {view === 'json' ? <Suspense fallback={<p>편집기 준비 중…</p>}><JsonEditor initialValue={request.body} label="요청 JSON 본문" onChange={(body) => { setError(''); onChange({ ...request, body }) }} /></Suspense> :
-        <><Table className={`body-fields-table table-fixed [&_input]:bg-transparent! ${rows.length === 0 ? '' : schemaOnly ? 'min-w-[820px]' : 'min-w-[1000px]'}`} aria-label={schemaOnly ? "응답 필드 명세" : "JSON 본문 필드 명세"}>
+        <><Table className={`body-fields-table table-fixed [&_input]:bg-transparent! ${schemaOnly ? (rows.length === 0 ? '' : 'min-w-[820px]') : 'min-w-[1000px]'}`} aria-label={schemaOnly ? "응답 필드 명세" : "JSON 본문 필드 명세"}>
           <colgroup>
             {!schemaOnly && <col className="w-12" />}
             <col className={schemaOnly ? 'w-[40%]' : 'w-[30%]'} />
