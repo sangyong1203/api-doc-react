@@ -48,7 +48,7 @@ function RequestFields({ fields, specs = {}, path = false, query = false, header
   }
 
   return (
-    <div className="request-fields">
+    <div className={fields.length === 0 ? 'request-fields flex h-full min-h-0 flex-col' : 'request-fields'}>
       {onAdd && (
         <div className="response-field-actions mb-1 flex justify-end">
           <Button className="response-add-field" variant="ghost" size="sm" onClick={() => {
@@ -59,7 +59,7 @@ function RequestFields({ fields, specs = {}, path = false, query = false, header
           </Button>
         </div>
       )}
-      <div className="fields-table-frame overflow-hidden">
+      <div className="fields-table-frame shrink-0 overflow-hidden">
         <Table className={onSpecChange ? `fields-table ${query ? 'min-w-[1080px]' : 'min-w-[900px]'} [&_input]:bg-transparent!` : `fields-table [&_input]:bg-transparent! ${headers ? 'request-headers-table' : ''}`} aria-label={label}>
           <TableHeader className="fields-table-header bg-muted/50">
             <TableRow>
@@ -135,14 +135,14 @@ function RequestFields({ fields, specs = {}, path = false, query = false, header
                 </TableCell>
               </TableRow>
             )})}
-            {fields.length === 0 && (
-              <TableRow>
-                <TableCell className="request-fields-empty text-muted-foreground" colSpan={onSpecChange ? 7 : 4}>{headers ? '추가한 요청 헤더가 없습니다.' : '등록된 항목이 없습니다. 행을 추가해 입력하세요.'}</TableCell>
-              </TableRow>
-            )}
           </TableBody>
         </Table>
       </div>
+      {fields.length === 0 && (
+        <p className="request-fields-empty grid flex-1 place-items-center p-4 text-center text-muted-foreground">
+          {headers ? '추가한 요청 헤더가 없습니다.' : '등록된 항목이 없습니다. 행을 추가해 입력하세요.'}
+        </p>
+      )}
     </div>
   )
 }

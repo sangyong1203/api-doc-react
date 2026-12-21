@@ -136,9 +136,9 @@ export function BodyEditor({ request, onChange, schemaOnly = false, hideToolbar 
       : format === 'text' ? <textarea className="body-text-input min-h-32 flex-1 resize-none rounded-md border bg-transparent p-3 font-mono text-sm" aria-label="요청 텍스트 본문"
         value={request.textBody ?? ''} onChange={event => onChange({ ...request, textBody: event.target.value })} /> : <>
     {(error || (bodyError && !bodyError.endsWith(': 필수값을 입력하세요.'))) && <p className="body-editor-error text-sm text-error" role="alert">{error || bodyError}</p>}
-    <TabsContent className="body-editor-content min-h-0 flex-1 overflow-auto" value={view} aria-label={schemaOnly ? '응답 필드 명세' : undefined}>
+    <TabsContent className={`body-editor-content min-h-0 flex-1 overflow-auto ${view === 'fields' && rows.length === 0 ? 'data-[state=active]:flex data-[state=active]:flex-col' : ''}`} value={view} aria-label={schemaOnly ? '응답 필드 명세' : undefined}>
       {view === 'json' ? <Suspense fallback={<p>편집기 준비 중…</p>}><JsonEditor initialValue={request.body} label="요청 JSON 본문" onChange={(body) => { setError(''); onChange({ ...request, body }) }} /></Suspense> :
-        <Table className={`body-fields-table table-fixed [&_input]:bg-transparent! ${schemaOnly ? 'min-w-[820px]' : 'min-w-[1000px]'}`} aria-label={schemaOnly ? "응답 필드 명세" : "JSON 본문 필드 명세"}>
+        <><Table className={`body-fields-table table-fixed [&_input]:bg-transparent! ${schemaOnly ? 'min-w-[820px]' : 'min-w-[1000px]'}`} aria-label={schemaOnly ? "응답 필드 명세" : "JSON 본문 필드 명세"}>
           <colgroup>
             {!schemaOnly && <col className="w-12" />}
             <col className={schemaOnly ? 'w-[40%]' : 'w-[30%]'} />
@@ -169,8 +169,9 @@ export function BodyEditor({ request, onChange, schemaOnly = false, hideToolbar 
               <TableCell><Input aria-label={`${label} 설명`} value={field.description} onChange={(event) => update(field, { description: event.target.value })} /></TableCell>
               <TableCell className={schemaOnly ? undefined : 'body-action-column sticky right-0 z-10 bg-muted'}><div className="body-field-actions flex">{container && <Button className="body-add-child [&_svg]:size-4" variant="ghost" size="icon-sm" aria-label={`${label} 하위 필드 추가`} onClick={() => add(field)}><Plus /></Button>}{field.parentId !== null && <Button variant="ghost" size="icon-xs" aria-label={`${label} 삭제`} onClick={() => requestDelete(field)}><Trash2 /></Button>}</div></TableCell>
             </TableRow>
-          })}{rows.length === 0 && <TableRow><TableCell colSpan={schemaOnly ? 5 : 7} className="body-fields-empty text-muted-foreground">등록된 필드가 없습니다. 필드를 추가하세요.</TableCell></TableRow>}</TableBody>
-        </Table>}
+          })}</TableBody>
+        </Table>
+        {rows.length === 0 && <p className="body-fields-empty grid flex-1 place-items-center p-4 text-center text-muted-foreground">등록된 필드가 없습니다. 필드를 추가하세요.</p>}</>}
     </TabsContent>
     <AlertDialog open={Boolean(deleting)} onOpenChange={(open) => { if (!open) { setDeleting(null) } }}><AlertDialogContent><AlertDialogTitle>{schemaOnly ? '응답' : '본문'} 필드 삭제</AlertDialogTitle><AlertDialogDescription>하위 필드를 포함한 {deleting?.length}개 필드를 삭제하시겠습니까? API 공통 명세에서 제거됩니다.</AlertDialogDescription><div className="body-delete-actions flex justify-end gap-2"><AlertDialogCancel asChild><Button variant="outline">취소</Button></AlertDialogCancel><AlertDialogAction asChild><Button variant="destructive" onClick={() => { if (deleting) { remove(deleting) } }}>삭제</Button></AlertDialogAction></div></AlertDialogContent></AlertDialog>
     </>}
